@@ -1,0 +1,10 @@
+# source books (copyrighted) and everything derived from them
+pdf/
+work/
+*.db
+*.sqlite
+*.jsonl
+*_ocr.txt
+.venv/
+__pycache__/
+*.pyc
