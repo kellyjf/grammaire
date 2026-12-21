@@ -23,6 +23,8 @@ api_key = ""
 # Modèle et effort de réflexion (low, medium, high, xhigh, max).
 model = "claude-opus-5-5"
 effort = "medium"
+# Faire vérifier par Claude chaque nouvelle phrase analysée (erreurs, phrase corrigée) : un appel facturé par phrase.
+check_sentence = true
 
 [app]
 # Base unifiée à ouvrir (vide : data/grammar.db du projet).
@@ -41,7 +43,7 @@ max_entries = 200
 keep_answers = true
 '''
 
-DEFAULTS = {"claude": {"api_key": "", "model": "claude-opus-5-5", "effort": "medium"},
+DEFAULTS = {"claude": {"api_key": "", "model": "claude-opus-5-5", "effort": "medium", "check_sentence": True},
             "app": {"database": "", "default_view": "pdf", "fit": "page", "english_names": False},
             "history": {"max_entries": 200, "keep_answers": True}}
 

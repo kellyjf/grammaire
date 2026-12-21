@@ -975,6 +975,10 @@ class App(QMainWindow):
             self.phrase_token(int(val))
         elif kind == "topic" and val not in ("None", ""):
             self.open_topic(int(val))
+            self.raise_(); self.activateWindow()          # the reference may be behind a tool window
+        elif kind == "replace":
+            self.p_text.setPlainText(self._replacements[int(val)])
+            self.analyze_sentence()
         elif kind == "page":
             self.ttabs.setCurrentIndex(1); self.show_page(int(val))
 
@@ -1015,11 +1019,9 @@ class App(QMainWindow):
         btn = ("QPushButton { background:#2f5aa8; color:white; border-radius:5px; padding:5px 12px; }"
                "QPushButton:disabled { background:#9aa9c4; }")
         self.p_ask = QPushButton("Demander à Claude"); self.p_ask.clicked.connect(self.ask_question); self.p_ask.setStyleSheet(btn)
+        self.p_ask.setMinimumWidth(self.p_ask.fontMetrics().horizontalAdvance("Claude réfléchit…") + 40)
         self.p_ask.setToolTip("Envoie la phrase, son analyse et la question au modèle " + os.environ.get("GRAMMAR_LLM_MODEL", "claude-opus-5-5"))
-        self.p_check = QPushButton("Corriger la phrase"); self.p_check.setStyleSheet(btn.replace("#2f5aa8", "#1a7f37"))
-        self.p_check.setToolTip("Demande à Claude les erreurs de la phrase et de meilleures formulations")
-        self.p_check.clicked.connect(lambda: self.ask_question(CHECK_QUESTION))
-        qrow.addWidget(QLabel("Question :")); qrow.addWidget(self.p_q, 1); qrow.addWidget(self.p_ask); qrow.addWidget(self.p_check)
+        qrow.addWidget(QLabel("Question :")); qrow.addWidget(self.p_q, 1); qrow.addWidget(self.p_ask)
         ll.addLayout(qrow)
         ok, why = claude_status()
         self.p_status = QLabel(("<span style='color:#1a7f37'>● Claude prêt</span> — " if ok else "<span style='color:#b54708'>● Claude pas encore configuré</span> — ") + why)
@@ -1027,23 +1029,25 @@ class App(QMainWindow):
         ll.addWidget(self.p_status)
         vsplit = QSplitter(Qt.Vertical)
         self.p_answer = Browser(self)
-        self.p_answer.setHtml("<p class='muted'>Posez une question sur la phrase, ou demandez-en la correction : la réponse s’affiche ici, "
-                              "avec les erreurs relevées, de meilleures formulations et des liens vers les notions et les sections des livres. "
-                              "Les questions suivantes prolongent la même conversation tant que la phrase ne change pas.</p>")
+        self.p_answer.setHtml("<p class='muted'>Chaque phrase analysée est vérifiée par Claude : s’il y a des erreurs, elles sont expliquées ici, "
+                              "avec la phrase corrigée à mettre dans la saisie d’un clic. Posez aussi vos questions sur la phrase : les réponses "
+                              "s’affichent ici, avec les sections des livres puis les notions qu’elles citent.</p>")
         self.p_view = QGraphicsView(QGraphicsScene(self))
         self.p_view.setRenderHint(QPainter.Antialiasing); self.p_view.setRenderHint(QPainter.TextAntialiasing)
         self.p_view.setBackgroundBrush(QBrush(QColor("#f7f6f2")))
         self.p_view.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.p_table = Browser(self)
-        for wdg in (self.p_answer, self.p_view, self.p_table):
+        for wdg in (self.p_view, self.p_table):
             vsplit.addWidget(wdg)
-        vsplit.setSizes([260, 330, 260])
+        vsplit.setSizes([420, 330])
         ll.addWidget(vsplit, 1)
         self.p_history, self.p_worker = [], None
         self.p_panel = Browser(self)
         self.p_panel.setHtml("<p class='muted'>Analysez une phrase, puis cliquez sur un mot, une fonction (au-dessus des flèches) "
                              "ou un groupe (sous les mots) pour voir la notion et les sections des livres qui en traitent.</p>")
-        split.addWidget(left); split.addWidget(self.p_panel); split.setSizes([900, 480])
+        self.p_rtabs = QTabWidget()
+        self.p_rtabs.addTab(self.p_answer, "Claude"); self.p_rtabs.addTab(self.p_panel, "Notion")
+        split.addWidget(left); split.addWidget(self.p_rtabs); split.setSizes([900, 560])
         self.phrase, self.p_sel = None, None
         return split
 
@@ -1075,8 +1079,10 @@ class App(QMainWindow):
         if past:
             self.p_history = [(a["question"], a["result"]) for a in past]
             self.render_answers(saved=True)
-        elif hasattr(self, "p_answer"):
-            self.p_answer.setHtml("<p class='muted'>Posez une question sur cette phrase, ou demandez-en la correction.</p>")
+        elif self.cfg["claude"].get("check_sentence", True) and claude_status()[0]:
+            self.ask_question(CHECK_QUESTION)          # every new sentence is checked: errors, corrected sentence
+        else:
+            self.p_answer.setHtml("<p class='muted'>Posez une question sur cette phrase.</p>")
 
     def ask_question(self, q=None):
         q = (q or self.p_q.text()).strip()
@@ -1088,15 +1094,20 @@ class App(QMainWindow):
             self.analyze_sentence()
             if not self.phrase:
                 return
-        self.p_ask.setEnabled(False); self.p_check.setEnabled(False); self.p_ask.setText("Claude réfléchit…")
-        self.p_answer.setHtml(f"<p><b>Question :</b> {esc(q)}</p><p class='muted'>Envoi de la phrase et de son analyse à Claude…</p>")
+            if self.p_worker:                   # the new sentence is being checked: ask right after
+                self._pending_q = q
+                return
+        self.p_ask.setEnabled(False); self.p_ask.setText("Claude réfléchit…")
+        self.p_rtabs.setCurrentWidget(self.p_answer)
+        label = "Vérification de la phrase" if q == CHECK_QUESTION else "Question : " + q
+        self.p_answer.setHtml(f"<p><b>{esc(label)}</b></p><p class='muted'>Envoi de la phrase et de son analyse à Claude…</p>")
         self.p_worker = AskWorker(self.phrase["text"], q, self.phrase, list(self.p_history))
         self.p_worker.done.connect(self.show_answer)
         self.p_worker.start()
 
     def show_answer(self, q, res, err):
         self.p_worker.wait(); self.p_worker = None
-        self.p_ask.setEnabled(True); self.p_check.setEnabled(True); self.p_ask.setText("Demander à Claude")
+        self.p_ask.setEnabled(True); self.p_ask.setText("Demander à Claude")
         if err:
             self.p_answer.setHtml(f"<p><b>Question :</b> {esc(q)}</p><p style='color:#b42318'>{esc(err)}</p>" + ASK_HELP)
             return
@@ -1106,9 +1117,13 @@ class App(QMainWindow):
             self.hist.add_answer(self.phrase["text"], q, res)
             self.refresh_sentence_menu()
         self.render_answers()
+        q2, self._pending_q = getattr(self, "_pending_q", None), None
+        if q2:
+            self.ask_question(q2)
 
     def render_answers(self, saved=False):
         """All the answers about the current sentence, the latest first."""
+        self._replacements = []
         docs = [self.answer_md(q, r) for q, r in reversed(self.p_history)]
         head = ""
         if saved:
@@ -1118,32 +1133,47 @@ class App(QMainWindow):
         self.p_answer.setMarkdown(head + "\n\n---\n\n".join(docs))
 
     def answer_md(self, q, res):
+        """One answer: corrections (with links that put a sentence into the entry box), the explanation,
+        then the book sections and the notions it cites."""
         import ask as K
-        md = K.link_slugs(res["answer"], self.concept_by_slug, lambda c: f"[{c['name']}](concept:{c['id']})")
-        refs = []
+        link = lambda t: K.link_slugs(t, self.concept_by_slug, lambda c: f"[{c['name']}](concept:{c['id']})")
+        def offer(sentence):
+            self._replacements.append(sentence)
+            return f"[remplacer dans la saisie ↵](replace:{len(self._replacements) - 1})"
+        cur = self.phrase["text"] if self.phrase else ""
+        out = ["**Vérification de la phrase**" if q == CHECK_QUESTION else f"**Question :** {q}"]
+        errs, better = res.get("errors") or [], res.get("better") or []
+        corrected = (res.get("corrected") or "").strip()
+        if errs:
+            out.append("#### Erreurs\n\n" + "\n".join(f"- « {e['passage']} » → **{e['correction']}** : {link(e['explanation'])}" for e in errs))
+            if corrected and corrected != cur:
+                out.append(f"**Phrase corrigée :** {corrected}  \n{offer(corrected)}")
+        else:
+            out.append("*La phrase est correcte.*")
+        better = [b for b in better if b.strip() and b.strip() not in (cur, corrected)]
+        if better:
+            out.append("#### Autres formulations\n\n" + "\n".join(f"- {b} — {offer(b)}" for b in better))
+        if q != CHECK_QUESTION or not errs:
+            out.append(link(res["answer"]))
+        secs, notions, seen_t = [], [], set()
         for n in res["notions"]:
             c = self.concept_by_slug[n["slug"]]
-            secs, seen = [], set()
+            notions.append(f"- [{c['name']}](concept:{c['id']}) : {n['why']}")
+            seen_s = set()
             for r in Q.api_concept({}, c["id"])["references"]:
-                if r["relation"] in ("same", "defines", "narrower") and r["source_id"] not in seen:
-                    seen.add(r["source_id"])
-                    secs.append(f"[{r['source']} {'p. ' + r['printed_page'] if r['printed_page'] else 'PDF ' + str(r['pdf_page'])} : "
-                                f"{(r['number_label'] + ' ') if r['number_label'] else ''}{r['title']}](topic:{r['topic_id']})")
-            refs.append(f"- **[{c['name']}](concept:{c['id']})** : {n['why']}" + ("  \n  " + " · ".join(secs[:4]) if secs else ""))
-        link = lambda t: K.link_slugs(t, self.concept_by_slug, lambda c: f"[{c['name']}](concept:{c['id']})")
-        corr = ""
-        errs, better = res.get("errors") or [], res.get("better") or []
-        if errs:
-            corr += "#### Erreurs relevées\n\n" + "\n".join(
-                f"- « {e['passage']} » → **{e['correction']}** : {link(e['explanation'])}" for e in errs) + "\n\n"
-        elif res.get("correct", True):
-            corr += "*Aucune erreur relevée dans la phrase.*\n\n"
-        if better:
-            corr += "#### Formulations proposées\n\n" + "\n".join(f"- {b}" for b in better) + "\n\n"
-        return (f"**Question :** {q}\n\n{corr}{md}\n\n#### Notions et sections citées\n\n" + "\n".join(refs) +
-                f"\n\n*Réponse de {res.get('model', 'Claude')} ; l’analyse automatique et la réponse sont à vérifier dans les grammaires.*")
+                if r["relation"] in ("same", "defines", "narrower") and r["source_id"] not in seen_s and r["topic_id"] not in seen_t:
+                    seen_s.add(r["source_id"]); seen_t.add(r["topic_id"])
+                    secs.append(f"- [{r['source']}, {'p. ' + r['printed_page'] if r['printed_page'] else 'PDF ' + str(r['pdf_page'])} : "
+                                f"{(r['number_label'] + ' ') if r['number_label'] else ''}{r['title']}](topic:{r['topic_id']}) ({c['name']})")
+        if secs:
+            out.append("#### Dans les grammaires\n\n" + "\n".join(secs))
+        if notions:
+            out.append("#### Notions (hiérarchies)\n\n" + "\n".join(notions))
+        out.append(f"*{res.get('model', 'Claude')} ; l’analyse automatique et la réponse sont à vérifier dans les grammaires.*")
+        return "\n\n".join(out)
 
     def phrase_concept(self, cid):
+        self.p_rtabs.setCurrentWidget(self.p_panel)
         self.p_panel.setHtml(f"<p><a href='concept:{cid}'>voir dans le diagramme des notions ↗</a></p>" + self.concept_html(Q.api_concept({}, cid)))
 
     def phrase_token(self, i):

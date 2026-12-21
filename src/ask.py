@@ -30,7 +30,8 @@ et de la liste des notions de la base grammaticale du lecteur, chacune avec son 
 Réponds en français, de façon précise et pédagogique, en t'appuyant sur les mots de la phrase.
 Quelle que soit la question, vérifie aussi la phrase elle-même : relève dans "errors" chaque erreur (orthographe, accord,
 conjugaison, construction, ponctuation, emploi d'un mot, registre inadapté), avec le passage fautif, sa correction et une
-explication courte ; mets "correct" à false s'il y en a. Dans "better", propose une à trois formulations plus correctes,
+explication courte ; mets "correct" à false s'il y en a,
+et donne dans "corrected" la phrase entière corrigée, en changeant le moins possible (la phrase telle quelle si elle est correcte). Dans "better", propose une à trois formulations plus correctes,
 plus naturelles ou plus élégantes (laisse la liste vide si la phrase est déjà bonne et que tu n'as rien de mieux).
 Ne compte pas comme erreur un choix de style acceptable ; signale-le plutôt dans la réponse.
 Chaque fois que tu emploies une notion de la liste, écris-la [[slug]] (par exemple [[subordonnee-relative]]) :
@@ -85,13 +86,14 @@ def ask(sentence, question, analysis, db_path, history=None):
                 "properties": {"passage": {"type": "string"}, "correction": {"type": "string"},
                                "explanation": {"type": "string", "description": "Courte, notions écrites [[slug]]."}},
                 "required": ["passage", "correction", "explanation"], "additionalProperties": False}},
+            "corrected": {"type": "string", "description": "La phrase entière, corrigée a minima."},
             "better": {"type": "array", "items": {"type": "string"}, "description": "Meilleures formulations de la phrase."},
             "notions": {"type": "array", "items": {
                 "type": "object",
                 "properties": {"slug": {"type": "string", "enum": slugs}, "why": {"type": "string"}},
                 "required": ["slug", "why"], "additionalProperties": False}},
         },
-        "required": ["answer", "correct", "errors", "better", "notions"], "additionalProperties": False,
+        "required": ["answer", "correct", "errors", "corrected", "better", "notions"], "additionalProperties": False,
     }
     context = f"Phrase : {sentence}\n\nAnalyse automatique :\n{analysis_text(analysis)}"
     messages = []
