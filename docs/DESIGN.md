@@ -156,11 +156,13 @@ Decisions: every alignment is stored with `status='proposed'`, its `score` and `
 
 ## 8. GUI (`src/gui/`)
 
-A dependency-free web app: `server.py` (Python `http.server`) serves a JSON API over `data/grammar.db`, renders PDF pages as PNG (with the section highlighted) and serves the output PDFs with range requests so the browser's viewer opens them at a page.
+A dependency-free web app, plus a PyQt5 desktop app with the same views. The web app: `server.py` (Python `http.server`) serves a JSON API over `data/grammar.db`, renders PDF pages as PNG (with the section highlighted) and serves the output PDFs with range requests so the browser's viewer opens them at a page.
 
 - **Hiérarchies**: SVG tidy-tree diagram of the four trees (collapsible, counts of books per concept). A concept's panel shows its definition, sub-concepts, `realized_by` / realizes, curated examples with target words marked, each book's definition and examples (with page), the sections of each book that treat it, and draft rules. Every reference opens the section.
 - **Livres**: the four outlines in one tree, filtered by book, title text, concept (including sub-concepts) or "linked to a concept", with coloured dots for the tree of the linked concept. A section shows its OCR text (typed passages with page breaks and cross-references) or its PDF page image, with page navigation and a link that opens the enhanced PDF at that page.
 - **Search** over concept names and terms, section titles and passages (SQLite FTS5).
+
+**Desktop version** (`desktop.py`, PyQt5): the same three views as native widgets — the diagram as a `QGraphicsScene` (same tidy-tree layout, Ctrl/⌘-wheel zoom), the panels as `QTextBrowser`s whose links (`concept:N`, `topic:N`) navigate inside the app, the outline as a `QTreeWidget`, and page images rendered directly with PyMuPDF. It imports the query functions of `server.py` rather than repeating them, so both interfaces always show the same data. It adds free paging through the book, zoom, and back/forward history.
 
 Decision: no framework and no build step, so the GUI runs anywhere Python runs; URLs (`#concept/71`, `#topic/664`) are shareable and stable as long as the database is not rebuilt.
 

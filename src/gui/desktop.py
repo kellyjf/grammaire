@@ -1,0 +1,750 @@
+"""Desktop interface (PyQt5) to the unified grammar database: the same views as the browser GUI.
+
+Usage: python3 src/gui/desktop.py [--db data/grammar.db]
+
+  * Hiérarchies: a clickable, collapsible diagram of the concept trees (parts of speech, verb categories,
+    syntactic units, syntactic functions); a concept shows its definition, sub-concepts, the classes that can fill
+    a function, examples, each book's definition and examples, the book sections that treat it, and draft rules.
+  * Livres: the outlines of all books as one tree, filterable by book, title text, concept (with its sub-concepts)
+    and "linked to a concept"; a section shows its OCR text, or the PDF page (section highlighted), with free
+    navigation through the whole book, zoom, and a button that opens the searchable PDF of output/.
+  * Recherche: concepts, section titles and passages (full-text index).
+
+The queries are those of server.py (imported), so the two interfaces always show the same data.
+"""
+import sys, os, html, argparse, subprocess, unicodedata
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import server as Q            # data access shared with the browser GUI
+C = Q.C
+
+from PyQt5.QtCore import Qt, QRectF, QPointF, QUrl, QTimer
+from PyQt5.QtGui import (QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap, QDesktopServices,
+                         QKeySequence)
+from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QTabWidget, QSplitter, QVBoxLayout, QHBoxLayout,
+                             QGraphicsView, QGraphicsScene, QGraphicsRectItem, QGraphicsSimpleTextItem,
+                             QGraphicsPathItem, QTextBrowser, QTreeWidget, QTreeWidgetItem, QLineEdit, QComboBox,
+                             QCheckBox, QPushButton, QLabel, QScrollArea, QSpinBox, QListWidget, QListWidgetItem,
+                             QToolButton, QShortcut, QStatusBar, QSizePolicy, QHeaderView)
+
+TREE_COLORS = {"pos": ("#2f6db5", "#eef4fc"), "verbcat": ("#8a4fb0", "#f5eefa"),
+               "unit": ("#2c8a6a", "#ecf7f2"), "function": ("#c0632b", "#fcf1ea")}
+REL = {"same": "traite", "defines": "définit", "narrower": "aspect", "overlaps": "recoupe", "broader": "plus large", "mentions": "index"}
+CSS = """
+body { font-family: -apple-system, 'Helvetica Neue', Arial; font-size: 13px; color: #1f2328; }
+h2 { font-size: 17pt; margin: 2px 0 6px 0; } h3 { font-size: 10pt; color: #667085; text-transform: uppercase; margin: 14px 0 4px 0; }
+.en { color: #667085; font-style: italic; font-weight: normal; }
+.crumbs { color: #667085; font-size: 12px; }
+.def { margin: 4px 0; } .bookdef { background: #f7f6f2; padding: 6px; margin: 6px 0; }
+.src { background: #e8eefb; color: #2f5aa8; font-size: 11px; } .loc { color: #667085; font-size: 11px; }
+.muted { color: #667085; } mark { background: #fff2b8; }
+a { color: #2f5aa8; text-decoration: none; }
+.kind { color: #667085; font-size: 10px; text-transform: uppercase; }
+.pagebreak { color: #667085; font-size: 11px; border-top: 1px dashed #ccc; margin-top: 10px; }
+.p-definition { background: #eef4fc; } .p-remark { background: #fbf7ea; } .p-test { background: #ecf7f2; }
+.p-example_block { color: #444; font-style: italic; } .p-heading { font-weight: bold; }
+"""
+
+
+def fold(s):
+    return "".join(ch for ch in unicodedata.normalize("NFD", s or "") if unicodedata.category(ch) != "Mn").lower()
+
+
+def esc(s):
+    return html.escape(str(s if s is not None else ""))
+
+
+def loc(r):
+    return f"p. {esc(r['printed_page'])}" if r.get("printed_page") else f"PDF p. {r.get('pdf_page')}"
+
+
+# ------------------------------------------------------------------ PDF page rendering
+_docs = {}
+
+
+def render_page(code, pdf_page, half, hl=None, zoom=1.0):
+    """QPixmap of one book page (half of a spread when half is L/R), with the band hl=(y0, y1) highlighted."""
+    import pymupdf
+    if code not in _docs:
+        path = C.output_pdf(code) if os.path.exists(C.output_pdf(code)) else C.book_pdf(code)
+        _docs[code] = pymupdf.open(path)
+    page = _docs[code][pdf_page - 1]
+    W, H = page.rect.width, page.rect.height
+    clip = pymupdf.Rect(0, 0, W, H)
+    if half == "L":
+        clip = pymupdf.Rect(0, 0, W / 2, H)
+    elif half == "R":
+        clip = pymupdf.Rect(W / 2, 0, W, H)
+    dpr = QApplication.instance().devicePixelRatio() if QApplication.instance() else 1
+    scale = 1.6 * zoom * dpr
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip)   # clip in displayed (rotated) space
+    img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+    if hl:
+        y0, y1 = hl
+        sc = pix.height / clip.height
+        p = QPainter(img)
+        top, bot = max(0, (y0 - clip.y0) * sc), min(img.height(), (y1 - clip.y0) * sc)
+        p.fillRect(QRectF(0, top, 8 * dpr, bot - top), QColor(230, 120, 0, 220))
+        p.fillRect(QRectF(8 * dpr, top, img.width(), bot - top), QColor(255, 200, 0, 45))
+        p.end()
+    pm = QPixmap.fromImage(img)
+    pm.setDevicePixelRatio(dpr)
+    return pm
+
+
+def open_pdf_at(code, pdf_page):
+    """Open the searchable PDF at a page: Skim / Acrobat on macOS take a page; otherwise the default viewer."""
+    path = C.output_pdf(code) if os.path.exists(C.output_pdf(code)) else C.book_pdf(code)
+    if sys.platform == "darwin":
+        # Preview cannot be told a page; Skim can (AppleScript). Fall back to the default viewer.
+        if os.path.exists("/Applications/Skim.app"):
+            script = (f'tell application "Skim"\nactivate\nset d to open POSIX file "{path}"\n'
+                      f'go d to page {pdf_page} of d\nend tell')
+            subprocess.Popen(["osascript", "-e", script])
+            return
+    elif sys.platform.startswith("linux"):
+        for viewer in (["evince", "-p", str(pdf_page - 1)], ["okular", "-p", str(pdf_page)]):
+            try:
+                subprocess.Popen(viewer + [path]); return
+            except FileNotFoundError:
+                pass
+    QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+
+# ------------------------------------------------------------------ concept diagram
+class Node(QGraphicsRectItem):
+    W, H = 210, 22
+
+    def __init__(self, view, c, has_kids, is_open, selected):
+        super().__init__(0, 0, self.W, self.H)
+        self.view, self.c, self.has_kids = view, c, has_kids
+        stroke, fill = TREE_COLORS.get(c["tree"], ("#667085", "#fff"))
+        self.setBrush(QBrush(QColor(fill)))
+        self.setPen(QPen(QColor(stroke), 3 if selected else 1.2))
+        self.setCursor(Qt.PointingHandCursor)
+        en = view.show_en and c.get("name_en")
+        name = c["name_en"] if en else c["name"]
+        f = QFont(); f.setPointSize(12)
+        if c["depth"] == 0:
+            f.setBold(True)
+        reserve = (16 if has_kids else 0) + (16 if c.get("nbooks") else 0) + 10
+        name = QFontMetrics(f).elidedText(name, Qt.ElideRight, int(self.W - reserve))
+        t = QGraphicsSimpleTextItem(name, self)
+        t.setFont(f); t.setPos(7, (self.H - t.boundingRect().height()) / 2)
+        right = self.W - 7
+        if has_kids:
+            tog = QGraphicsSimpleTextItem("−" if is_open else "+", self)
+            tf = QFont(); tf.setPointSize(13); tf.setBold(True); tog.setFont(tf)
+            tog.setBrush(QBrush(QColor("#667085")))
+            tog.setPos(right - tog.boundingRect().width(), (self.H - tog.boundingRect().height()) / 2)
+            right -= 16
+        if c.get("nbooks"):
+            n = QGraphicsSimpleTextItem(str(c["nbooks"]), self)
+            nf = QFont(); nf.setPointSize(9); n.setFont(nf); n.setBrush(QBrush(QColor("#667085")))
+            n.setPos(right - n.boundingRect().width(), (self.H - n.boundingRect().height()) / 2)
+        self.setToolTip(f"{c['name']}" + (f" — {c['name_en']}" if c.get("name_en") else "")
+                        + (f"\ntraité dans {c['nbooks']} livre(s)" if c.get("nbooks") else ""))
+
+    def mousePressEvent(self, ev):
+        if self.has_kids and ev.pos().x() > self.W - 20:
+            self.view.toggle(self.c["id"])
+        else:
+            self.view.app.select_concept(self.c["id"])
+
+
+class Diagram(QGraphicsView):
+    DX, DY = 236, 28
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.setScene(QGraphicsScene(self))
+        self.setRenderHint(QPainter.Antialiasing)
+        self.setRenderHint(QPainter.TextAntialiasing)
+        self.setBackgroundBrush(QBrush(QColor("#f7f6f2")))
+        self.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.trees = {"pos", "function"}
+        self.open = set()
+        self.show_en = False
+        self.sel = None
+        self.node_items = {}
+
+    def toggle(self, cid):
+        self.open.symmetric_difference_update({cid})
+        QTimer.singleShot(0, self.draw)
+
+    def wheelEvent(self, ev):
+        if ev.modifiers() & (Qt.ControlModifier | Qt.MetaModifier):
+            f = 1.15 if ev.angleDelta().y() > 0 else 1 / 1.15
+            self.scale(f, f)
+        else:
+            super().wheelEvent(ev)
+
+    def draw(self):
+        a = self.app
+        sc = self.scene()
+        sc.clear()
+        self.node_items = {}
+        roots = [a.concept_by_slug[t["slug"]] for t in a.meta["trees"] if t["slug"] in self.trees]
+        nodes, links, row = [], [], [0.0]
+
+        def layout(c, depth):
+            kids = a.children.get(c["id"], []) if c["id"] in self.open else []
+            n = dict(c=c, depth=depth, kids=[])
+            if not kids:
+                n["y"] = row[0] * self.DY; row[0] += 1
+            else:
+                n["kids"] = [layout(k, depth + 1) for k in kids]
+                n["y"] = (n["kids"][0]["y"] + n["kids"][-1]["y"]) / 2
+            nodes.append(n)
+            links.extend((n, k) for k in n["kids"])
+            return n
+
+        for r in roots:
+            layout(r, 0); row[0] += 0.7
+        pen = QPen(QColor("#c9c6bc"), 1.2)
+        for p, k in links:
+            x1, y1 = p["depth"] * self.DX + Node.W, p["y"] + Node.H / 2
+            x2, y2 = k["depth"] * self.DX, k["y"] + Node.H / 2
+            mx = (x1 + x2) / 2
+            path = QPainterPath(QPointF(x1, y1)); path.cubicTo(mx, y1, mx, y2, x2, y2)
+            it = QGraphicsPathItem(path); it.setPen(pen); sc.addItem(it)
+        for n in nodes:
+            c = n["c"]
+            item = Node(self, c, bool(a.children.get(c["id"])), c["id"] in self.open, c["id"] == self.sel)
+            item.setPos(n["depth"] * self.DX, n["y"])
+            sc.addItem(item)
+            self.node_items[c["id"]] = item
+        sc.setSceneRect(sc.itemsBoundingRect().adjusted(-12, -12, 30, 30))
+
+    def reveal(self, cid):
+        it = self.node_items.get(cid)
+        if it:
+            self.ensureVisible(it, 60, 60)
+
+
+# ------------------------------------------------------------------ main window
+class Browser(QTextBrowser):
+    """A QTextBrowser whose links (concept:N, topic:N, page:P:H) are handled by the application."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.setOpenLinks(False)
+        self.document().setDefaultStyleSheet(CSS)
+        self.anchorClicked.connect(self.app.follow)
+
+
+class App(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Base grammaticale du français")
+        self.resize(1400, 900)
+        self.meta = Q.api_meta({})
+        self.concepts = Q.api_concepts({})
+        self.concept_by_id = {c["id"]: c for c in self.concepts}
+        self.concept_by_slug = {c["slug"]: c for c in self.concepts}
+        self.children = {}
+        for c in sorted(self.concepts, key=lambda c: c["ord"]):
+            self.children.setdefault(c["parent_id"], []).append(c)
+        self.sources = {s["id"]: s for s in self.meta["sources"]}
+        self.topics = Q.api_topics({})
+        self.topic_by_id = {t["id"]: t for t in self.topics}
+        self.topic_kids = {}
+        for t in self.topics:
+            t["cids"] = [(int(x.split(":")[0]), x.split(":")[1]) for x in (t["concepts"] or "").split(",") if x]
+            self.topic_kids.setdefault(("t", t["parent_id"]) if t["parent_id"] else ("s", t["source_id"]), []).append(t)
+        self.history, self.hpos = [], -1
+        self.topic = None
+        self.page_i = 0
+        self.free = None          # (pdf_page, half) when browsing the book outside the current section
+        self.zoom = 1.0
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.build_diagram_tab(), "Hiérarchies")
+        self.tabs.addTab(self.build_books_tab(), "Livres")
+        self.tabs.addTab(self.build_search_tab(), "Recherche")
+        self.setCentralWidget(self.tabs)
+
+        cnt = self.meta["counts"]
+        sb = QStatusBar(); self.setStatusBar(sb)
+        sb.showMessage(f"{cnt['concepts']} notions · {cnt['topics']} sections · {cnt['passages']} passages · "
+                       f"{cnt['examples']} exemples · {cnt['rules']} règles   —   {Q.DB_PATH}")
+        QShortcut(QKeySequence.Back, self, self.go_back)
+        QShortcut(QKeySequence("Ctrl+["), self, self.go_back)
+        QShortcut(QKeySequence.Forward, self, self.go_forward)
+        QShortcut(QKeySequence("Ctrl+]"), self, self.go_forward)
+        QShortcut(QKeySequence.Find, self, lambda: (self.tabs.setCurrentIndex(2), self.q.setFocus(), self.q.selectAll()))
+
+        for c in self.concepts:
+            if c["depth"] <= 1:
+                self.diagram.open.add(c["id"])
+        self.diagram.draw()
+        self.draw_tree()
+
+    # -------------------------------------------------------------- tab 1: diagram + concept panel
+    def build_diagram_tab(self):
+        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(6, 6, 6, 6)
+        bar = QHBoxLayout()
+        self.tree_boxes = {}
+        for t in self.meta["trees"]:
+            cb = QCheckBox(t["name"]); cb.setChecked(t["slug"] in ("pos", "function"))
+            stroke = TREE_COLORS.get(t["slug"], ("#333",))[0]
+            cb.setStyleSheet(f"QCheckBox {{ color: {stroke}; font-weight: 600; }}")
+            cb.toggled.connect(self.trees_changed)
+            self.tree_boxes[t["slug"]] = cb; bar.addWidget(cb)
+        bar.addSpacing(12)
+        for label, fn in (("Tout déplier", self.expand_all), ("Replier", self.collapse_all)):
+            b = QPushButton(label); b.clicked.connect(fn); bar.addWidget(b)
+        self.en_box = QCheckBox("noms anglais"); self.en_box.toggled.connect(self.en_changed); bar.addWidget(self.en_box)
+        bar.addStretch()
+        bar.addWidget(QLabel("Ctrl/⌘ + molette : zoom"))
+        lay.addLayout(bar)
+        split = QSplitter()
+        self.diagram = Diagram(self)
+        self.concept_view = Browser(self)
+        self.concept_view.setHtml("<p class='muted'>Cliquez sur une notion du diagramme pour voir sa définition, ses exemples "
+                                  "et les sections des livres qui la traitent.</p>")
+        split.addWidget(self.diagram); split.addWidget(self.concept_view)
+        split.setSizes([800, 560])
+        lay.addWidget(split, 1)
+        return w
+
+    def trees_changed(self):
+        self.diagram.trees = {k for k, cb in self.tree_boxes.items() if cb.isChecked()}
+        self.diagram.draw()
+
+    def en_changed(self, on):
+        self.diagram.show_en = on; self.diagram.draw()
+
+    def expand_all(self):
+        self.diagram.open = {c["id"] for c in self.concepts}; self.diagram.draw()
+
+    def collapse_all(self):
+        self.diagram.open = {c["id"] for c in self.concepts if c["depth"] < 1}; self.diagram.draw()
+
+    def select_concept(self, cid, record=True):
+        d = self.diagram
+        c = self.concept_by_id[cid]
+        p = c
+        while p["parent_id"]:
+            d.open.add(p["parent_id"]); p = self.concept_by_id[p["parent_id"]]
+        if p["slug"] not in d.trees:
+            self.tree_boxes[p["slug"]].setChecked(True)          # redraws
+        if self.children.get(cid):
+            d.open.add(cid)
+        d.sel = cid
+        QTimer.singleShot(0, lambda: (d.draw(), d.reveal(cid)))
+        self.tabs.setCurrentIndex(0)
+        self.concept_view.setHtml(self.concept_html(Q.api_concept({}, cid)))
+        if record:
+            self.record(("concept", cid))
+
+    def concept_html(self, c):
+        anc, p = [], self.concept_by_id.get(c["parent_id"]) if c["parent_id"] else None
+        while p:
+            anc.insert(0, p); p = self.concept_by_id.get(p["parent_id"]) if p["parent_id"] else None
+        pill = lambda x, tree=None: (f"<a href='concept:{x['id']}' style='color:{TREE_COLORS.get(tree or x.get('tree'), ('#2f5aa8',))[0]}'>"
+                                     f"{esc(x['name'])}</a>")
+        h = f"<div class='crumbs'>{' › '.join(pill(a) for a in anc)}</div>"
+        h += f"<h2>{esc(c['name'])} <span class='en'>{esc(c.get('name_en') or '')}</span></h2>"
+        curated = [d for d in c["definitions"] if d["origin"] == "curated"]
+        books = [d for d in c["definitions"] if d["origin"] != "curated"]
+        h += "".join(f"<p class='def'>{esc(d['text'])}</p>" for d in curated)
+        if c["children"]:
+            h += "<h3>Sous-notions</h3>" + " · ".join(pill(x, c["tree"]) for x in c["children"])
+        if c["realized_by"]:
+            h += "<h3>Peut être rempli par (nature)</h3>" + " · ".join(pill(x) for x in c["realized_by"])
+        if c["realizes"]:
+            h += "<h3>Fonctions possibles</h3>" + " · ".join(pill(x, "function") for x in c["realizes"])
+        if c["related"]:
+            h += "<h3>Voir aussi</h3>" + " · ".join(pill(x) for x in c["related"])
+        ex_cur = [e for e in c["examples"] if e["origin"] == "curated"]
+        ex_book = [e for e in c["examples"] if e["origin"] != "curated"]
+        if ex_cur:
+            h += "<h3>Exemples</h3>"
+            for e in ex_cur:
+                t, pos, out = e["text"], 0, ""
+                for s in e["spans"]:
+                    out += esc(t[pos:s["start_char"]]) + "<mark>" + esc(t[s["start_char"]:s["end_char"]]) + "</mark>"; pos = s["end_char"]
+                h += f"<div>{out + esc(t[pos:])}</div>"
+        if books:
+            h += "<h3>Définitions des livres</h3>"
+            for d in books:
+                h += (f"<div class='bookdef'><span class='src'>&nbsp;{esc(d['source'])}&nbsp;</span> <span class='loc'>{loc(d)}</span> "
+                      f"<a href='topic:{d['topic_id']}'>{esc(d['topic_path'] or '')}</a><br>{esc(d['text'])}</div>")
+        if ex_book:
+            h += "<h3>Exemples cités par les livres</h3>"
+            for e in ex_book[:30]:
+                h += (f"<div>« {esc(e['text'])} » <i class='muted'>{esc(e.get('citation') or '')}</i> "
+                      f"<span class='src'>&nbsp;{esc(e['source'])}&nbsp;</span> <a href='topic:{e['topic_id']}'>{loc(e)}</a></div>")
+        h += "<h3>Sections des livres</h3>"
+        if not c["references"]:
+            h += "<p class='muted'>Aucune section de livre n’a été alignée sur cette notion (voir la notion parente).</p>"
+        by = {}
+        for r in c["references"]:
+            by.setdefault(r["source"], []).append(r)
+        for src, rs in by.items():
+            h += f"<p><b>{esc(src)}</b></p><table cellspacing='0' cellpadding='2'>"
+            for r in rs[:60]:
+                h += (f"<tr><td class='loc'>{REL.get(r['relation'], r['relation'])}</td><td><a href='topic:{r['topic_id']}'>{esc(r['path'])}</a></td>"
+                      f"<td class='loc'>{loc(r)}</td></tr>")
+            h += "</table>"
+            if len(rs) > 60:
+                h += f"<p class='muted'>… {len(rs) - 60} autres</p>"
+        labels = {}
+        for l in c["labels"]:
+            if l["label_type"] != "preferred":
+                labels.setdefault(l["source"] or "termes", []).append(l["label"])
+        if labels:
+            h += "<h3>Termes</h3>" + "".join(f"<div><b>{esc(k)}</b> : {' · '.join(esc(x) for x in dict.fromkeys(v))}</div>" for k, v in labels.items())
+        if c["rules"]:
+            h += f"<h3>Règles (extraites, à relire) — {len(c['rules'])}</h3>"
+            for r in c["rules"][:40]:
+                h += (f"<p><span class='kind'>{esc(r['rule_type'])}</span> {esc(r['statement'])} "
+                      f"<span class='src'>&nbsp;{esc(r['source'])}&nbsp;</span> <a href='topic:{r['topic_id']}'>{loc(r)}</a></p>")
+        return h
+
+    # -------------------------------------------------------------- tab 2: book outlines
+    def build_books_tab(self):
+        split = QSplitter()
+        left = QWidget(); ll = QVBoxLayout(left); ll.setContentsMargins(6, 6, 6, 6)
+        row = QHBoxLayout()
+        self.f_source = QComboBox(); self.f_source.addItem("Tous les livres", None)
+        for s in self.meta["sources"]:
+            self.f_source.addItem(s["short_title"], s["id"])
+        self.f_text = QLineEdit(); self.f_text.setPlaceholderText("Filtrer les titres…"); self.f_text.setClearButtonEnabled(True)
+        row.addWidget(self.f_source); row.addWidget(self.f_text)
+        ll.addLayout(row)
+        self.f_concept = QComboBox(); self.f_concept.addItem("Toutes les notions", None)
+        for c in self.ordered_concepts():
+            self.f_concept.addItem("   " * c["depth"] + c["name"], c["id"])
+        ll.addWidget(self.f_concept)
+        self.f_linked = QCheckBox("seulement les sections liées à une notion"); ll.addWidget(self.f_linked)
+        self.tree = QTreeWidget(); self.tree.setHeaderLabels(["Section", "Page"])
+        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.tree.header().setStretchLastSection(False)
+        self.tree.itemClicked.connect(lambda it, col: it.data(0, Qt.UserRole) and self.open_topic(it.data(0, Qt.UserRole)))
+        self.tree.itemActivated.connect(lambda it, col: it.data(0, Qt.UserRole) and self.open_topic(it.data(0, Qt.UserRole)))
+        ll.addWidget(self.tree)
+        self._filter_timer = QTimer(singleShot=True, interval=250, timeout=self.draw_tree)
+        self.f_text.textChanged.connect(lambda: self._filter_timer.start())
+        for wdg in (self.f_source, self.f_concept):
+            wdg.currentIndexChanged.connect(self.draw_tree)
+        self.f_linked.toggled.connect(self.draw_tree)
+
+        right = QWidget(); rl = QVBoxLayout(right); rl.setContentsMargins(6, 6, 6, 6)
+        self.topic_head = Browser(self); self.topic_head.setMaximumHeight(110)
+        self.topic_head.setHtml("<p class='muted'>Choisissez une section dans l’arbre : son texte (OCR ou couche texte du PDF) "
+                                "ou la page du PDF s’affiche ici.</p>")
+        rl.addWidget(self.topic_head)
+        self.ttabs = QTabWidget()
+        self.topic_text = Browser(self)
+        self.ttabs.addTab(self.topic_text, "Texte (OCR)")
+        pdfw = QWidget(); pl = QVBoxLayout(pdfw); pl.setContentsMargins(0, 0, 0, 0)
+        nav = QHBoxLayout()
+        self.b_prev = QToolButton(text="◀"); self.b_next = QToolButton(text="▶")
+        self.b_prev.clicked.connect(lambda: self.step(-1))
+        self.b_next.clicked.connect(lambda: self.step(+1))
+        self.page_label = QLabel()
+        self.page_spin = QSpinBox(); self.page_spin.setPrefix("PDF p. "); self.page_spin.setKeyboardTracking(False)
+        self.page_spin.valueChanged.connect(self.goto_pdf_page)
+        self.b_zoom_out = QToolButton(text="−"); self.b_zoom_in = QToolButton(text="+")
+        self.b_zoom_out.clicked.connect(lambda: self.set_zoom(self.zoom / 1.2))
+        self.b_zoom_in.clicked.connect(lambda: self.set_zoom(self.zoom * 1.2))
+        self.b_open = QPushButton("Ouvrir le PDF à cette page ↗"); self.b_open.clicked.connect(self.open_current_pdf)
+        for wdg in (self.b_prev, self.page_label, self.b_next, self.page_spin, self.b_zoom_out, self.b_zoom_in):
+            nav.addWidget(wdg)
+        nav.addStretch(); nav.addWidget(self.b_open)
+        pl.addLayout(nav)
+        self.page_img = QLabel(alignment=Qt.AlignHCenter | Qt.AlignTop)
+        self.page_scroll = QScrollArea(); self.page_scroll.setWidget(self.page_img); self.page_scroll.setWidgetResizable(True)
+        self.page_scroll.setStyleSheet("QScrollArea { background: #e9e7e1; }")
+        pl.addWidget(self.page_scroll)
+        self.ttabs.addTab(pdfw, "Page du PDF")
+        self.ttabs.currentChanged.connect(lambda i: i == 1 and self.topic and self.show_page(self.page_i))
+        rl.addWidget(self.ttabs)
+        split.addWidget(left); split.addWidget(right); split.setSizes([480, 900])
+        return split
+
+    def ordered_concepts(self):
+        out = []
+
+        def walk(pid):
+            for c in self.children.get(pid, []):
+                out.append(c); walk(c["id"])
+        walk(None)
+        return out
+
+    def descendants(self, cid):
+        out, stack = set(), [cid]
+        while stack:
+            x = stack.pop(); out.add(x)
+            stack.extend(c["id"] for c in self.children.get(x, []))
+        return out
+
+    def draw_tree(self):
+        src, txt = self.f_source.currentData(), fold(self.f_text.text().strip())
+        cid, linked = self.f_concept.currentData(), self.f_linked.isChecked()
+        desc = self.descendants(cid) if cid else set()
+        filtering = bool(txt or cid or linked)
+        visible = set()
+        if filtering:
+            for t in self.topics:
+                if src and t["source_id"] != src:
+                    continue
+                ok = ((not txt or txt in fold(f"{t['number_label'] or ''} {t['title']}"))
+                      and (not cid or any(c in desc for c, _ in t["cids"]))
+                      and (not linked or any(r != "mentions" for _, r in t["cids"])))
+                if ok:
+                    p = t
+                    while p and p["id"] not in visible:
+                        visible.add(p["id"]); p = self.topic_by_id.get(p["parent_id"])
+        self.tree.setUpdatesEnabled(False)
+        self.tree.clear()
+        bold = QFont(); bold.setBold(True)
+        self._items = {}
+
+        def add(parent_item, key):
+            for t in self.topic_kids.get(key, []):
+                if filtering and t["id"] not in visible:
+                    continue
+                label = (f"{t['number_label']}  " if t["number_label"] else "") + t["title"]
+                it = QTreeWidgetItem(parent_item, [label, f"p. {t['printed_page']}" if t["printed_page"] else f"PDF {t['pdf_page']}"])
+                it.setData(0, Qt.UserRole, t["id"])
+                it.setToolTip(0, label)
+                main = next((c for c, r in t["cids"] if r != "mentions"), None)
+                if main:
+                    it.setForeground(0, QBrush(QColor(TREE_COLORS.get(self.concept_by_id[main]["tree"], ("#1f2328",))[0])))
+                if txt and txt in fold(label):
+                    it.setBackground(0, QBrush(QColor("#fff2b8")))
+                self._items[t["id"]] = it
+                add(it, ("t", t["id"]))
+                if filtering:
+                    it.setExpanded(True)
+
+        for s in self.meta["sources"]:
+            if src and s["id"] != src:
+                continue
+            if filtering and not any(t["id"] in visible for t in self.topic_kids.get(("s", s["id"]), [])):
+                continue
+            top = QTreeWidgetItem(self.tree, [s["short_title"], f"{s['pdf_pages']} p."])
+            top.setFont(0, bold)
+            add(top, ("s", s["id"]))
+            top.setExpanded(filtering or bool(src))
+        self.tree.setUpdatesEnabled(True)
+        if self.topic and self.topic["id"] in self._items:
+            self.tree.setCurrentItem(self._items[self.topic["id"]])
+
+    def open_topic(self, tid, record=True):
+        self.tabs.setCurrentIndex(1)
+        t = Q.api_topic({}, tid)
+        if not t:
+            return
+        self.topic, self.page_i = t, 0
+        it = self._items.get(tid)
+        if it is None and (self.f_text.text() or self.f_concept.currentData() or self.f_linked.isChecked()):
+            self.f_text.clear(); self.f_concept.setCurrentIndex(0); self.f_linked.setChecked(False)
+            self.draw_tree(); it = self._items.get(tid)
+        if it:
+            self.tree.setCurrentItem(it); self.tree.scrollToItem(it)
+        head = (f"<div class='crumbs'><span class='src'>&nbsp;{esc(t['source'])}&nbsp;</span> "
+                + " › ".join(f"<a href='topic:{a['id']}'>{esc(((a['number_label'] or '') + ' ' + a['title']).strip())}</a>" for a in t["ancestors"])
+                + f"</div><h2>{esc(((t['number_label'] or '') + ' ' + t['title']).strip())}</h2><div class='muted'>")
+        head += (f"page {esc(t['printed_page'])} · " if t["printed_page"] else "") + f"PDF page {t['pdf_page']}"
+        if t["pdf_half"]:
+            head += " (" + ("gauche" if t["pdf_half"] == "L" else "droite") + ")"
+        head += " · position " + {"heading": "au titre", "link": "par signet"}.get(t["located"], "début de page")
+        if t["concepts"]:
+            head += " · notions : " + ", ".join(
+                f"<a href='concept:{c['id']}' style='color:{TREE_COLORS.get(c['tree'], ('#2f5aa8',))[0]}' title='{REL.get(c['relation'], '')}'>{esc(c['name'])}</a>"
+                for c in t["concepts"][:12])
+        self.topic_head.setHtml(head + "</div>")
+        self.topic_text.setHtml(self.topic_text_html(t))
+        src = self.sources[t["source_id"]]
+        self.page_spin.blockSignals(True)
+        self.page_spin.setRange(1, src["pdf_pages"] or 1)
+        self.page_spin.blockSignals(False)
+        if self.ttabs.currentIndex() == 1:
+            self.show_page(0)
+        if record:
+            self.record(("topic", tid))
+
+    def topic_text_html(self, t):
+        h = ""
+        if t["children"]:
+            h += "<p class='muted'>Sous-sections : " + " · ".join(
+                f"<a href='topic:{c['id']}'>{esc(((c['number_label'] or '') + ' ' + c['title']).strip())}</a>" for c in t["children"]) + "</p>"
+        last = None
+        for p in t["passages"]:
+            key = (p["pdf_page"], p["pdf_half"] or "")
+            if key != last:
+                i = next((k for k, pg in enumerate(t["pages"]) if (pg["pdf_page"], pg["pdf_half"] or "") == key), 0)
+                h += (f"<p class='pagebreak'><a href='page:{i}'>{'page ' + esc(p['printed_page']) + ' · ' if p['printed_page'] else ''}"
+                      f"PDF {p['pdf_page']}{' ' + p['pdf_half'] if p['pdf_half'] else ''} — voir la page</a></p>")
+                last = key
+            kind = p["kind"]
+            label = f"<span class='kind'>{esc(kind)}</span> " if kind not in ("explanation", "heading") else ""
+            h += f"<p class='p-{kind}'>{label}{esc(p['text'])}</p>"
+        if not t["passages"]:
+            h += "<p class='muted'>Pas de texte pour cette section.</p>"
+        if t["refs_out"]:
+            h += "<h3>Renvois</h3>" + "".join(
+                f"<div><a href='topic:{r['topic_id']}'>{esc(r['raw_text'])}</a> → {esc(r['title'] or '')} {('p. ' + esc(r['printed_page'])) if r['printed_page'] else ''}</div>"
+                for r in t["refs_out"] if r["topic_id"])
+        return h
+
+    # pages: within the section (◀ ▶), or anywhere in the book (spin box)
+    def step(self, d):
+        if self.free is None:
+            self.show_page(self.page_i + d)
+            return
+        n, half = self.free                      # browsing outside the section: page by page (half by half for spreads)
+        if half:
+            if (half, d) == ("L", 1):
+                half = "R"
+            elif (half, d) == ("R", -1):
+                half = "L"
+            else:
+                n, half = n + d, ("L" if d > 0 else "R")
+        else:
+            n += d
+        self.goto_pdf_page(n, half)
+
+    def show_page(self, i):
+        t = self.topic
+        if not t:
+            return
+        self.free = None
+        pages = t["pages"] or [dict(pdf_page=t["pdf_page"], pdf_half=t["pdf_half"], printed_page=t["printed_page"])]
+        self.page_i = i = max(0, min(i, len(pages) - 1))
+        p = pages[i]
+        hl = None
+        if i == 0 and t["y"] is not None:
+            y1 = t["end_y"] if (t["end_pdf_page"] == p["pdf_page"] and t["end_y"] is not None) else 1e5
+            hl = (t["y"], y1)
+        self.render(p["pdf_page"], p["pdf_half"] or "", hl)
+        self.page_label.setText(f"{'page ' + p['printed_page'] + ' · ' if p.get('printed_page') else ''}PDF {p['pdf_page']}"
+                                f"{' ' + p['pdf_half'] if p.get('pdf_half') else ''}  ({i + 1}/{len(pages)})")
+        self.b_prev.setEnabled(i > 0); self.b_next.setEnabled(i < len(pages) - 1)
+
+    def render(self, pdf_page, half, hl=None):
+        self.cur_page = (self.topic["code"], pdf_page, half, hl)
+        self.page_img.setPixmap(render_page(self.topic["code"], pdf_page, half, hl, self.zoom))
+        self.page_spin.blockSignals(True); self.page_spin.setValue(pdf_page); self.page_spin.blockSignals(False)
+
+    def goto_pdf_page(self, n, half=None):
+        if not self.topic:
+            return
+        last = self.sources[self.topic["source_id"]]["pdf_pages"]
+        n = max(1, min(n, last))
+        if half is None:
+            half = "L" if self.sources[self.topic["source_id"]]["layout"] == "spread" else ""
+        self.free = (n, half)
+        self.ttabs.setCurrentIndex(1)
+        self.render(n, half)
+        self.page_label.setText(f"PDF {n}{' ' + half if half else ''} (feuilleter)")
+        self.b_prev.setEnabled(n > 1 or half == "R"); self.b_next.setEnabled(n < last or half == "L")
+
+    def set_zoom(self, z):
+        self.zoom = max(0.4, min(z, 4.0))
+        if getattr(self, "cur_page", None):
+            code, pg, half, hl = self.cur_page
+            self.page_img.setPixmap(render_page(code, pg, half, hl, self.zoom))
+
+    def open_current_pdf(self):
+        if self.topic:
+            pg = getattr(self, "cur_page", None)
+            open_pdf_at(self.topic["code"], pg[1] if pg else self.topic["pdf_page"])
+
+    # -------------------------------------------------------------- tab 3: search
+    def build_search_tab(self):
+        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(6, 6, 6, 6)
+        self.q = QLineEdit(); self.q.setPlaceholderText("Rechercher une notion, un titre, un passage…  (⌘F)")
+        self.q.setClearButtonEnabled(True)
+        self.results = QListWidget(); self.results.setWordWrap(True); self.results.setAlternatingRowColors(True)
+        self._search_timer = QTimer(singleShot=True, interval=300, timeout=self.run_search)
+        self.q.textChanged.connect(lambda: self._search_timer.start())
+        self.q.returnPressed.connect(self.run_search)
+        self.results.itemActivated.connect(self.open_result)
+        self.results.itemClicked.connect(self.open_result)
+        lay.addWidget(self.q); lay.addWidget(self.results)
+        return w
+
+    def run_search(self):
+        self.results.clear()
+        res = Q.api_search({"q": [self.q.text()]})
+        names = {"concept": "NOTION", "topic": "SECTION", "passage": "TEXTE"}
+        for r in res:
+            it = QListWidgetItem(f"[{names[r['kind']]}]  {r['title']}\n        {r['sub'] or ''}")
+            it.setData(Qt.UserRole, (r["kind"], r["id"]))
+            if r["kind"] == "concept":
+                f = QFont(); f.setBold(True); it.setFont(f)
+            self.results.addItem(it)
+        if not res and len(self.q.text().strip()) >= 2:
+            self.results.addItem("Aucun résultat.")
+
+    def open_result(self, it):
+        d = it.data(Qt.UserRole)
+        if d:
+            self.select_concept(d[1]) if d[0] == "concept" else self.open_topic(d[1])
+
+    # -------------------------------------------------------------- links and history
+    def follow(self, url):
+        s = url.toString()
+        kind, _, val = s.partition(":")
+        if kind == "concept":
+            self.select_concept(int(val))
+        elif kind == "topic" and val not in ("None", ""):
+            self.open_topic(int(val))
+        elif kind == "page":
+            self.ttabs.setCurrentIndex(1); self.show_page(int(val))
+
+    def record(self, entry):
+        if self.hpos >= 0 and self.history[self.hpos] == entry:
+            return
+        del self.history[self.hpos + 1:]
+        self.history.append(entry); self.hpos = len(self.history) - 1
+
+    def visit(self, entry):
+        (self.select_concept if entry[0] == "concept" else self.open_topic)(entry[1], record=False)
+
+    def go_back(self):
+        if self.hpos > 0:
+            self.hpos -= 1; self.visit(self.history[self.hpos])
+
+    def go_forward(self):
+        if self.hpos < len(self.history) - 1:
+            self.hpos += 1; self.visit(self.history[self.hpos])
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--db", default=C.UNIFIED_DB)
+    ap.add_argument("--concept", type=int, help="open this concept id at start")
+    ap.add_argument("--topic", type=int, help="open this section id at start")
+    ap.add_argument("--screenshot", help=argparse.SUPPRESS)        # render the window to a PNG and quit (testing)
+    a = ap.parse_args()
+    Q.DB_PATH = os.path.abspath(a.db)
+    if not os.path.exists(Q.DB_PATH):
+        sys.exit(f"{Q.DB_PATH} not found: run src/build_unified_db.py first")
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+    app = QApplication(sys.argv)
+    app.setApplicationName("Base grammaticale du français")
+    w = App()
+    w.show()
+    if a.concept:
+        w.select_concept(a.concept)
+    if a.topic:
+        w.open_topic(a.topic)
+    if a.screenshot:
+        def shot():
+            w.grab().save(a.screenshot); app.quit()
+        QTimer.singleShot(1500, shot)
+    sys.exit(app.exec_())
+
+
+if __name__ == "__main__":
+    main()

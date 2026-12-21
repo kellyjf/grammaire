@@ -7,7 +7,7 @@ The pipeline:
 2. **One database per book** (`data/books/<book>.db`), with the book's own hierarchy: parts, chapters, sections, subsections, each with its PDF page and vertical position, its text split into typed passages, its examples, cross-references and index.
 3. **Enhanced PDFs** (`output/<book>.pdf`): searchable OCR text layer, bookmarks for the whole outline, and clickable cross-references ("➤ p. 141", "voir 3.6 p. 188", table of contents, index), plus a linked table of contents page for books that had none.
 4. **A unified grammar database** (`data/grammar.db`): four concept hierarchies (parts of speech, verb categories, syntactic units, syntactic functions) with definitions, examples and references; every book section aligned to the concepts it treats.
-5. **A browser GUI**: a clickable hierarchy diagram of the concepts, and a filterable tree of every book's sections showing their OCR text or the PDF page.
+5. **A GUI**, in the browser or as a PyQt5 desktop app: a clickable hierarchy diagram of the concepts, and a filterable tree of every book's sections showing their OCR text or the PDF page.
 
 The design and every decision behind it are in [`docs/DESIGN.md`](docs/DESIGN.md).
 
@@ -40,7 +40,7 @@ python3 -m pip install -r requirements.txt
 ```
 Tesseract itself (`brew install tesseract`), with the French model: put `fra.traineddata` in `tessdata/` (the scripts use that folder when it exists, or `$TESSDATA_DIR`). The `tessdata_fast` model was used; `tessdata_best` should give somewhat better OCR on the two scanned books.
 
-Python 3.9+, standard library only besides PyMuPDF, pytesseract and Pillow (the GUI uses `http.server`).
+Python 3.9+, standard library only besides PyMuPDF, pytesseract and Pillow (the browser GUI uses `http.server`); the desktop GUI also needs PyQt5.
 
 ## Running
 ```bash
@@ -58,7 +58,10 @@ python3 src/build_unified_db.py
 ```bash
 python3 src/gui/server.py --port 8765
 ```
-Then open http://localhost:8765. Each script also takes a single book code (`pbu`, `precis`, `etudiant`, `enseignant`).
+Then open http://localhost:8765. Or use the desktop version (PyQt5), which has the same views:
+```bash
+python3 src/gui/desktop.py
+``` Each script also takes a single book code (`pbu`, `precis`, `etudiant`, `enseignant`).
 
 Timings on an M2 Mac with 7 workers: OCR about 3 minutes for all four books (resumable: rerunning skips pages already done), book databases about 1 minute, PDFs about 2 minutes, unified database 3 seconds.
 
@@ -77,6 +80,8 @@ Unified database: 184 concepts in four trees, 1104 book sections, 54,797 passage
 * **Hiérarchies**: tidy-tree diagram of the four concept trees (toggle each tree, expand/collapse, English names). Clicking a concept shows its definition, sub-concepts, what realizes it (e.g. COD ← noun group, pronoun, infinitive, completive clause), examples with the target words marked, the books' own definitions and examples, and every book section that treats it, each linking to that section.
 * **Livres**: the four books' outlines as one tree, filterable by book, title text, concept (with its sub-concepts) and "linked to a concept". A section opens on its OCR text (typed passages, page breaks) or on the PDF page with the section highlighted, and can open the enhanced PDF at that page.
 * Global search over concepts, section titles and passages.
+
+The desktop app (`src/gui/desktop.py`) has the same three views (Hiérarchies, Livres, Recherche) and uses the same queries as the server. Besides, it can page through the whole book from any section (the page box), zoom the page image, and go back/forward between visited concepts and sections (⌘[ / ⌘]). "Ouvrir le PDF à cette page" opens the searchable PDF at the page in Skim (macOS), Evince or Okular when installed; otherwise in the default viewer, which on macOS (Preview) cannot be told a page.
 
 ## Status and known limits
 See the end of [`docs/DESIGN.md`](docs/DESIGN.md). In short: the concept alignments are proposed by term matching and not yet reviewed; rules are extracted drafts; the Précis's § paragraph references are not resolved; OCR used the fast French model.
