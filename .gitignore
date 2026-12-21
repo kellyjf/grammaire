@@ -1,10 +1,16 @@
 # source books (copyrighted) and everything derived from them
+sources/
 pdf/
 work/
+data/
+output/
+tessdata/
 *.db
 *.sqlite
 *.jsonl
 *_ocr.txt
+# local environment
 .venv/
 __pycache__/
 *.pyc
+.DS_Store

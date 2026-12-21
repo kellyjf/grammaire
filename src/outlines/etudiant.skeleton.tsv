@@ -1,0 +1,45 @@
+# Parts, chapters, front and back matter of Le Grevisse de l'étudiant, read by eye from the Sommaire and the part title pages.
+# Numbered sections inside each chapter are added by src/draft_outline.py from the OCR of the Sommaire (PDF pages 4-15).
+# level	type	number	title	printed_page
+1	front_matter		Sommaire	5
+1	front_matter		Préface	27
+1	front_matter		Avant-propos	29
+1	front_matter		Mode d’emploi	33
+1	part	Partie 1	Les sons, les lettres, les mots : de l’oral à l’écrit	39
+2	chapter	Chapitre 1	Éléments de description de la langue orale	41
+2	chapter	Chapitre 2	Éléments de description de la langue écrite	59
+2	chapter	Chapitre 3	Le lexique : origine, formation et sens	93
+1	part	Partie 2	Les parties du discours	123
+2	chapter	Chapitre 1	Le nom	125
+2	chapter	Chapitre 2	Le déterminant	157
+2	chapter	Chapitre 3	L’adjectif	209
+2	chapter	Chapitre 4	Le pronom	241
+2	chapter	Chapitre 5	Le verbe	297
+2	chapter	Chapitre 6	L’adverbe	389
+2	chapter	Chapitre 7	La préposition	411
+2	chapter	Chapitre 8	La conjonction	423
+2	chapter	Chapitre 9	L’interjection	433
+1	part	Partie 3	La phrase	437
+2	chapter	Chapitre 1	Généralités	439
+2	chapter	Chapitre 2	Le sujet et le prédicat	447
+2	chapter	Chapitre 3	Les types de phrases	483
+2	chapter	Chapitre 4	Les réagencements logiques de la phrase (1) : la phrase négative	499
+2	chapter	Chapitre 5	Les réagencements de la phrase (2) : passif, impersonnel et factitif	517
+2	chapter	Chapitre 6	Les réagencements de la phrase (3) : la phrase emphatique	533
+2	chapter	Chapitre 7	La phrase à présentatif	543
+2	chapter	Chapitre 8	Les phrases atypiques	555
+2	chapter	Chapitre 9	L’accord	563
+1	part	Partie 4	La phrase complexe	583
+2	chapter	Chapitre 1	Généralités	585
+2	chapter	Chapitre 2	Les modes de construction de la phrase complexe	591
+2	chapter	Chapitre 3	La proposition relative	607
+2	chapter	Chapitre 4	La proposition conjonctive	631
+2	chapter	Chapitre 5	Les systèmes corrélatifs	655
+2	chapter	Chapitre 6	Les propositions subordonnées interrogative et exclamative indirectes	661
+2	chapter	Chapitre 7	La concordance des temps	669
+1	part	Partie 5	Le texte et le discours	675
+2	chapter	Chapitre 1	L’unité du texte	677
+2	chapter	Chapitre 2	Le discours en situation	699
+1	appendix		Liste alphabétique des verbes irréguliers et des verbes défectifs	732
+1	appendix		Liste des encadrés méthodologiques	747
+1	index		Index	749

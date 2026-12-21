@@ -1,34 +1,82 @@
 # french-grammar-db
 
-A source-agnostic data model for French grammar rules, built so that rules, examples, exercises, quizzes and flashcards can all trace back to the page of a book.
-Any grammar reference (reference grammar, school grammar, workbook, conjugation manual) is meant to map into the same schema.
+A unified French grammar database built from four reference grammars, in which every record (part of speech, syntactic function, definition, example, rule) traces back to the section and page of the book it came from, with enough information to open the PDF at that point.
 
-* [`schema.sql`](schema.sql): schema v2 (SQLite, 53 tables in six layers: source, concept, rule, material, exercise, study).
-* [`docs/DESIGN.md`](docs/DESIGN.md): the layers, what each reference book maps to, and the evidence behind each design decision.
-* [`tests/validate_model.py`](tests/validate_model.py): loads real content from four books into the schema and runs ten queries across them (all pass; integrity and foreign-key checks clean).
-* [`src/ocr_spreads.py`](src/ocr_spreads.py), [`src/ocr_pages.py`](src/ocr_pages.py): Tesseract OCR for double-page spreads (split into left/right book pages) and for single pages.
-* [`pilot/`](pilot): first-schema (v1) pilot that loaded one chapter of the Petit bon usage; the validation test reuses its output. Not yet ported to v2.
+The pipeline:
+1. **OCR** each PDF in `sources/` (or reuse its text layer when that is good enough).
+2. **One database per book** (`data/books/<book>.db`), with the book's own hierarchy: parts, chapters, sections, subsections, each with its PDF page and vertical position, its text split into typed passages, its examples, cross-references and index.
+3. **Enhanced PDFs** (`output/<book>.pdf`): searchable OCR text layer, bookmarks for the whole outline, and clickable cross-references ("➤ p. 141", "voir 3.6 p. 188", table of contents, index), plus a linked table of contents page for books that had none.
+4. **A unified grammar database** (`data/grammar.db`): four concept hierarchies (parts of speech, verb categories, syntactic units, syntactic functions) with definitions, examples and references; every book section aligned to the concepts it treats.
+5. **A browser GUI**: a clickable hierarchy diagram of the concepts, and a filterable tree of every book's sections showing their OCR text or the PDF page.
 
-The books themselves, and everything derived from them, are **not** in this repository (see `.gitignore`).
+The design and every decision behind it are in [`docs/DESIGN.md`](docs/DESIGN.md).
+
+## Layout
+| Folder | Contents | In git |
+|---|---|---|
+| `src/` | all scripts, the concept taxonomy, hand-checked outlines (`src/outlines/`), the GUI (`src/gui/`) | yes |
+| `schema.sql` | unified schema (v3) | yes |
+| `docs/` | design document | yes |
+| `sources/` | the source PDFs | no (copyrighted) |
+| `work/` | OCR records, one JSON line per page (`work/ocr/<book>.jsonl`) | no |
+| `data/` | per-book databases (`data/books/`) and the unified `data/grammar.db` | no |
+| `output/` | enhanced PDFs | no |
+| `tessdata/` | Tesseract French model (`fra.traineddata`) | no |
+| `pilot/`, `tests/` | the schema v1 pilot and the v2 validation test (kept for reference) | yes |
+
+The books, and everything derived from them, are not in the repository (see `.gitignore`); they are kept locally in `sources/`.
+
+## Books
+| Code | Book | Text | Outline from |
+|---|---|---|---|
+| `pbu` | Maurice Grevisse, *Le Petit bon usage de la langue française* | ebook text layer | the PDF's 446 bookmarks |
+| `precis` | Grevisse, *Précis de grammaire française* (De Boeck-Duculot) | existing OCR text layer | the printed table of contents, whose page numbers are PDF links |
+| `etudiant` | *Le Grevisse de l'étudiant* | OCR (scanned double-page spreads, rotated) | hand-checked skeleton (`src/outlines/etudiant.skeleton.tsv`) + section headings found in the text |
+| `enseignant` | *Le Grevisse de l'enseignant* | OCR (scanned pages, no text) | hand-transcribed table of contents (`src/outlines/enseignant.tsv`) |
 
 ## Setup
+```bash
+python3 -m pip install -r requirements.txt
 ```
-python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt   # plus the tesseract binary
-export TESSDATA_DIR=<folder with fra.traineddata>     # tessdata_best French model; omit to use the system default
-mkdir -p pdf work
-```
+Tesseract itself (`brew install tesseract`), with the French model: put `fra.traineddata` in `tessdata/` (the scripts use that folder when it exists, or `$TESSDATA_DIR`). The `tessdata_fast` model was used; `tessdata_best` should give somewhat better OCR on the two scanned books.
 
-## Reproducing the validation
-```
-python3 src/ocr_spreads.py pdf/ex500.pdf 1 131 work/ex500.jsonl                 # workbook: spreads
-python3 src/ocr_pages.py   pdf/enseignant.pdf 1 234 work/ens_a.jsonl             # teacher's grammar: single pages
-python3 src/ocr_pages.py   pdf/enseignant.pdf 235 468 work/ens_b.jsonl
-PBU_PDF=pdf/petit_bon_usage.pdf python3 pilot/pbu_load.py work/grammar_pilot.db 720 739
-python3 pilot/pbu_curate.py work/grammar_pilot.db
-python3 tests/validate_model.py                                                   # -> work/grammar_model_demo.db
-```
-OCR scripts are resumable. Timings on 2 cores: about 3 s per spread, 1.5 s per single page.
+Python 3.9+, standard library only besides PyMuPDF, pytesseract and Pillow (the GUI uses `http.server`).
 
-## Status
-Schema v2 is validated on real content from the Petit bon usage, Grevisse de l'enseignant, Grevisse de l'étudiant and the 500 exercices B2 (24 of 47 data tables exercised).
-Not yet done: parsing the full books, linking exercise answers from the corrigés, loading paradigms, word lists, glossary and index, and aligning every book's outline to the shared concepts.
+## Running
+```bash
+python3 src/ocr_book.py all --jobs 7
+```
+```bash
+python3 src/build_book_db.py all
+```
+```bash
+python3 src/build_pdf.py all
+```
+```bash
+python3 src/build_unified_db.py
+```
+```bash
+python3 src/gui/server.py --port 8765
+```
+Then open http://localhost:8765. Each script also takes a single book code (`pbu`, `precis`, `etudiant`, `enseignant`).
+
+Timings on an M2 Mac with 7 workers: OCR about 3 minutes for all four books (resumable: rerunning skips pages already done), book databases about 1 minute, PDFs about 2 minutes, unified database 3 seconds.
+
+## What you get
+| | Petit bon usage | Précis | Étudiant | Enseignant |
+|---|---|---|---|---|
+| PDF pages | 1496 | 319 | 387 spreads (772 book pages) | 468 |
+| Outline sections | 446 | 177 | 304 | 177 |
+| Located at their heading | 446 (bookmark) | 161 | 300 | 162 |
+| Links in the output PDF (table of contents, index, cross-references) | 5330 (the ebook's own, kept) | 749 | 5472 | 1309 |
+| Bookmarks | 446 | 177 | 305 | 178 |
+
+Unified database: 184 concepts in four trees, 1104 book sections, 54,797 passages, 1,417 draft rules; 789 section-to-concept alignments plus 630 index mentions; 425 definitions (180 written for the taxonomy, 245 taken from the books) and 1,795 concept examples.
+
+## GUI
+* **Hiérarchies**: tidy-tree diagram of the four concept trees (toggle each tree, expand/collapse, English names). Clicking a concept shows its definition, sub-concepts, what realizes it (e.g. COD ← noun group, pronoun, infinitive, completive clause), examples with the target words marked, the books' own definitions and examples, and every book section that treats it, each linking to that section.
+* **Livres**: the four books' outlines as one tree, filterable by book, title text, concept (with its sub-concepts) and "linked to a concept". A section opens on its OCR text (typed passages, page breaks) or on the PDF page with the section highlighted, and can open the enhanced PDF at that page.
+* Global search over concepts, section titles and passages.
+
+## Status and known limits
+See the end of [`docs/DESIGN.md`](docs/DESIGN.md). In short: the concept alignments are proposed by term matching and not yet reviewed; rules are extracted drafts; the Précis's § paragraph references are not resolved; OCR used the fast French model.

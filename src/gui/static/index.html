@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Base grammaticale du français</title>
+<link rel="stylesheet" href="style.css?v=4">
+</head>
+<body>
+<header>
+  <h1>Base grammaticale du français</h1>
+  <nav>
+    <button data-view="diagram" class="tab active">Hiérarchies</button>
+    <button data-view="books" class="tab">Livres</button>
+  </nav>
+  <div class="search">
+    <input id="q" type="search" placeholder="Rechercher une notion, un titre, un passage…" autocomplete="off">
+    <div id="results" class="results hidden"></div>
+  </div>
+  <span id="stats" class="stats"></span>
+</header>
+
+<main>
+  <!-- Concept hierarchies -->
+  <section id="view-diagram" class="view">
+    <div class="pane left">
+      <div class="toolbar">
+        <div id="trees" class="chips"></div>
+        <div class="tools">
+          <button id="expand-all" title="Tout déplier">Tout déplier</button>
+          <button id="collapse-all" title="Replier">Replier</button>
+          <label><input type="checkbox" id="show-en"> noms anglais</label>
+        </div>
+      </div>
+      <div id="diagram" class="diagram"></div>
+    </div>
+    <div class="pane right" id="concept-panel">
+      <div class="placeholder">Cliquez sur une notion du diagramme pour voir sa définition, ses exemples et les sections des livres qui la traitent.</div>
+    </div>
+  </section>
+
+  <!-- Book outlines -->
+  <section id="view-books" class="view hidden">
+    <div class="pane left narrow">
+      <div class="filters">
+        <select id="f-source"><option value="">Tous les livres</option></select>
+        <input id="f-text" type="search" placeholder="Filtrer les titres…">
+        <select id="f-concept"><option value="">Toutes les notions</option></select>
+        <label><input type="checkbox" id="f-linked"> seulement les sections liées à une notion</label>
+      </div>
+      <div id="tree" class="tree"></div>
+    </div>
+    <div class="pane right" id="topic-panel">
+      <div class="placeholder">Choisissez une section dans l’arbre : son texte (OCR ou couche texte du PDF) ou la page du PDF s’affiche ici.</div>
+    </div>
+  </section>
+</main>
+<script src="app.js?v=4"></script>
+</body>
+</html>

@@ -1,0 +1,179 @@
+# Outline of Le Grevisse de l'enseignant, transcribed from the printed Sommaire (PDF pages 4-9) and checked against the page images.
+# level	type	number	title	printed_page   (printed page = PDF page - 2; chapter numbers are "part.chapter", as in the book's own cross-references "(3.6 p. 188)")
+1	front_matter		Sommaire	2
+1	front_matter		Avant-propos	9
+1	chapter		Préliminaires	12
+2	section	1.	Les domaines de l’étude de la langue	12
+2	section	2.	Les variations de la langue	15
+1	part	Partie 1	Les éléments de la langue : de l’oral à l’écrit	22
+2	chapter	1.1	Les éléments de la langue orale	22
+3	section	1.	Les sons	22
+3	section	2.	Les voyelles	24
+3	section	3.	Les consonnes	25
+3	section	4.	Le système des phonèmes du français	28
+3	section	5.	La chaine parlée : la syllabe, la liaison, l’élision, le groupe rythmique	29
+2	chapter	1.2	Les éléments de la langue écrite	32
+3	section	1.	Comment fonctionne l’orthographe française ?	32
+3	section	2.	L’alphabet et les signes auxiliaires	35
+3	section	3.	Écrire les sons et représenter le sens : les graphèmes	37
+3	section	4.	La ponctuation	39
+1	part	Partie 2	Les unités du lexique : les mots	48
+2	section		Quelques définitions	48
+2	chapter	2.1	La formation des mots	50
+3	section	1.	La dérivation : la suffixation et la préfixation	50
+3	section	2.	La composition	55
+3	section	3.	La conversion	59
+3	section	4.	Autres procédés de formation	59
+3	section	5.	L’emprunt	60
+2	chapter	2.2	Organisation des unités du lexique	63
+3	section	1.	Les familles de mots et les champs du lexique	63
+3	section	2.	Les relations formelles entre les unités du lexique : homonymie, homophonie, homographie, paronymie	65
+3	section	3.	Les relations sémantiques entre les unités du lexique : synonymie, antonymie, hyperonymie/hyponymie, partie/tout	67
+3	section	4.	La polysémie	70
+1	part	Partie 3	Les classes de mots	74
+2	section		Définition et présentation des classes grammaticales	74
+2	chapter	3.1	Le nom	76
+3	section	1.	Définition du nom et du groupe nominal	76
+3	section	2.	Nom commun, nom propre	77
+3	section	3.	Le genre du nom	79
+3	section	4.	Le nombre du nom	83
+2	chapter	3.2	Le déterminant	89
+3	section	1.	Définition	89
+3	section	2.	Les articles définis, indéfinis, partitifs	91
+3	section	3.	Les déterminants définis démonstratifs, possessifs	94
+3	section	4.	Les déterminants numéraux, indéfinis, composés	97
+3	section	5.	Les déterminants interrogatifs, exclamatifs, relatifs	101
+3	section	6.	L’absence de déterminant	102
+2	chapter	3.3	L’adjectif qualificatif	103
+3	section	1.	Définition	103
+3	section	2.	Le genre de l’adjectif qualificatif	106
+3	section	3.	Le nombre de l’adjectif qualificatif	110
+3	section	4.	L’accord en genre et en nombre de l’adjectif qualificatif	112
+3	section	5.	La place de l’adjectif qualificatif épithète	114
+3	section	6.	Les degrés de l’adjectif qualificatif : intensité, comparaison	116
+2	chapter	3.4	Le pronom	120
+3	section	1.	Définition	120
+3	section	2.	Les pronoms personnels	123
+3	section	3.	Les pronoms possessifs	128
+3	section	4.	Les pronoms démonstratifs	129
+3	section	5.	Les pronoms indéfinis	132
+3	section	6.	Les pronoms interrogatifs	135
+3	section	7.	Les pronoms relatifs	137
+2	chapter	3.5	Le verbe	141
+3	section	1.	Identifier le verbe	141
+3	section	2.	Les constructions des verbes : transitifs, intransitifs…	142
+3	section	3.	Les variations du verbe : voix, mode, temps…	145
+3	section	4.	Les conjugaisons des verbes	150
+3	section	5.	L’emploi des temps et des modes du verbe	156
+3	section	6.	L’accord du participe passé	182
+2	chapter	3.6	L’adverbe	188
+3	section	1.	Définition	188
+3	section	2.	Morphologie de l’adverbe	189
+3	section	3.	Syntaxe de l’adverbe	191
+3	section	4.	Sémantique de l’adverbe	194
+2	chapter	3.7	La préposition	198
+3	section	1.	Définition	198
+3	section	2.	L’emploi des prépositions	200
+3	section	3.	La répétition des prépositions	202
+2	chapter	3.8	La conjonction	203
+3	section	1.	Définition	203
+3	section	2.	Les conjonctions de coordination	204
+3	section	3.	Les conjonctions de subordination	207
+2	chapter	3.9	L’interjection	210
+3	section	1.	Définition	210
+3	section	2.	Les formes de l’interjection	211
+1	part	Partie 4	La phrase simple	214
+2	chapter	4.1	La phrase verbale, la phrase non verbale	214
+3	section	1.	Définition de la phrase	214
+3	section	2.	La phrase verbale ; la phrase minimale et la phrase étendue ; les schémas de phrases	216
+3	section	3.	La phrase non verbale	219
+2	chapter	4.2	Les fonctions grammaticales	221
+3	section	1.	Définition et présentation des fonctions grammaticales	221
+3	section	2.	Le sujet	227
+3	section	3.	Le prédicat. Les compléments liés au verbe	230
+3	section	4.	Les compléments de phrase : les compléments circonstanciels	239
+3	section	5.	Autour du nom : l’épithète, le complément du nom, l’apposition	241
+3	section	6.	Autour de l’adjectif et de l’adverbe : les compléments	248
+3	section	7.	Les autres fonctions : les compléments d’agent du verbe passif, du présentatif ; l’apostrophe	251
+2	chapter	4.3	Les types de phrases	254
+3	section	1.	Définition	254
+3	section	2.	Le type déclaratif	255
+3	section	3.	Le type interrogatif	255
+3	section	4.	Le type injonctif	259
+3	section	5.	Le type exclamatif	260
+2	chapter	4.4	Les formes de phrases	262
+3	section	1.	Définition	262
+3	section	2.	La forme logique : affirmative ou négative	263
+3	section	3.	La forme passive	266
+3	section	4.	La forme impersonnelle	267
+3	section	5.	La forme emphatique	269
+3	section	6.	Les phrases à présentatif	272
+2	chapter	4.5	Grammaire et orthographe : les chaines d’accord	273
+3	section	1.	Définition	273
+3	section	2.	L’accord sujet-verbe	275
+3	section	3.	L’accord sujet-verbe-attribut	277
+3	section	4.	L’accord dans le Groupe Nominal	277
+1	part	Partie 5	La phrase complexe	280
+2	section		Définition et présentation de la phrase complexe – phrase et proposition	280
+2	chapter	5.1	Les propositions juxtaposées, coordonnées, subordonnées	282
+3	section	1.	Les propositions juxtaposées	283
+3	section	2.	Les propositions coordonnées	284
+3	section	3.	Les propositions subordonnées	285
+2	chapter	5.2	La proposition subordonnée relative	289
+3	section	1.	Définition	289
+3	section	2.	Les subordonnées relatives adjectives	290
+3	section	3.	Les subordonnées relatives substantives	293
+2	chapter	5.3	La proposition subordonnée complétive	295
+3	section	1.	Définition	295
+3	section	2.	Les subordonnées complétives introduites par la conjonction que	296
+3	section	3.	Les subordonnées complétives interrogatives indirectes	299
+3	section	4.	Les constructions infinitives ; la proposition subordonnée infinitive	302
+2	chapter	5.4	La proposition subordonnée circonstancielle	304
+3	section	1.	Définition	304
+3	section	2.	Les subordonnées circonstancielles de temps	305
+3	section	3.	Les subordonnées circonstancielles de cause	307
+3	section	4.	Les subordonnées circonstancielles de but	307
+3	section	5.	Les subordonnées circonstancielles d’opposition, de concession	308
+3	section	6.	Les subordonnées circonstancielles de condition	309
+3	section	7.	Les systèmes corrélatifs : conséquence, comparaison	310
+3	section	8.	Les autres subordonnées ; les subordonnées participiales	312
+2	chapter	5.5	La concordance des temps dans la phrase complexe	313
+3	section	1.	Les temps dans les subordonnées à l’indicatif	314
+3	section	2.	Les temps dans les subordonnées au subjonctif	315
+1	part	Partie 6	Le texte et le discours	318
+2	chapter	6.1	La cohérence textuelle	318
+3	section	1.	Unité thématique	318
+3	section	2.	Unité sémantique	320
+3	section	3.	Unité référentielle	321
+2	chapter	6.2	La cohésion textuelle	324
+3	section	1.	Les reprises nominales et pronominales	324
+3	section	2.	L’ellipse	330
+3	section	3.	Les connecteurs textuels	331
+2	chapter	6.3	La progression textuelle	338
+3	section	1.	Le thème et le prédicat dans la phrase	338
+3	section	2.	Types de progression thématique	339
+3	section	3.	Combinaison et rupture thématiques	342
+3	section	4.	Progression thématique et types de textes	344
+2	chapter	6.4	La typologie textuelle	346
+3	section	1.	Visées communicatives et typologie textuelle	347
+3	section	2.	Le type narratif	355
+3	section	3.	Le type descriptif	360
+3	section	4.	Le type argumentatif	365
+2	chapter	6.5	Le discours	371
+3	section	1.	Les indices de l’énonciation : déictiques et modalités subjectives	371
+3	section	2.	Attitude énonciative : énonciation de discours et énonciation historique	375
+3	section	3.	Le discours rapporté : direct, indirect…	380
+2	chapter	6.6	Le texte poétique : la versification	385
+3	section	1.	Définition	385
+3	section	2.	La mesure du vers : le compte des syllabes	386
+3	section	3.	La structure métrique : types de vers ; versification et syntaxe	387
+3	section	4.	La rime	388
+1	appendix	Annexes	Annexes	392
+2	appendix	Annexe 1	L’alphabet phonétique international (API)	392
+2	appendix	Annexe 2	Les rectifications de l’orthographe (1990)	393
+2	appendix	Annexe 3	La féminisation des noms de métier, fonction, grade ou titre	396
+2	appendix	Annexe 4	Tableaux de conjugaison : 70 verbes modèles	400
+2	appendix	Annexe 5	Liste alphabétique de 400 verbes fréquents et défectifs avec indications d’emploi et renvois aux tableaux	429
+2	appendix	Annexe 6	Les principaux homophones grammaticaux	434
+2	glossary	Annexe 7	Glossaire	448
+2	index	Annexe 8	Index alphabétique des notions	454

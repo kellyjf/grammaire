@@ -1,4 +1,4 @@
--- Grammar knowledge base, schema v2. Designed so that ANY grammar reference (reference grammar, school grammar, workbook,
+-- Grammar knowledge base, schema v3 (v2 + positions in the PDFs, concept trees, definitions, references; see docs/DESIGN.md). Designed so that ANY grammar reference (reference grammar, school grammar, workbook,
 -- conjugation manual) can be mapped into it without changing the tables:
 --   A. source layer      what the book says, where (sources, pages, topics, passages, source_refs, index, glossary)
 --   B. concept layer     a book-independent vocabulary of grammar notions, with each book's own terms attached
@@ -10,7 +10,7 @@
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-INSERT INTO schema_meta VALUES ('schema_version','2');
+INSERT INTO schema_meta VALUES ('schema_version','3');
 
 -- ============ A. SOURCE LAYER ============
 CREATE TABLE sources (
@@ -18,48 +18,68 @@ CREATE TABLE sources (
   language TEXT NOT NULL DEFAULT 'fr',
   source_kind TEXT NOT NULL CHECK (source_kind IN ('reference_grammar','school_grammar','workbook','conjugation_manual','difficulties_dictionary','thesaurus','other')),
   audience TEXT,                      -- 'general', 'teachers', 'CAPES/agrégation', 'B2 learners' ...
-  pdf_filename TEXT, pdf_pages INTEGER, text_origin TEXT NOT NULL, notes TEXT);
+  pdf_filename TEXT, pdf_pages INTEGER, text_origin TEXT NOT NULL, notes TEXT,
+  short_title TEXT, layout TEXT, output_pdf TEXT, book_db TEXT, outline_origin TEXT, printed_page_rule TEXT);   -- v3: where the searchable PDF and the per-book database are
 CREATE TABLE pages (                  -- one row per BOOK page (a double-page spread is two rows: pdf_half 'L' and 'R')
   id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id), pdf_page INTEGER NOT NULL, pdf_half TEXT NOT NULL DEFAULT '' CHECK (pdf_half IN ('','L','R')),
   printed_page TEXT,                  -- as printed (may be roman, or differ from pdf_page)
   running_header TEXT, is_body INTEGER NOT NULL DEFAULT 1,
   text_quality TEXT NOT NULL DEFAULT 'clean' CHECK (text_quality IN ('clean','ocr','ocr_noisy','none')),
-  text_raw TEXT NOT NULL, UNIQUE (source_id, pdf_page, pdf_half));
+  text_raw TEXT NOT NULL,
+  seq INTEGER, x0 REAL, y0 REAL, x1 REAL, y1 REAL, text_source TEXT,   -- v3: reading order, the book page inside the PDF page (points), 'native' | 'ocr'
+  UNIQUE (source_id, pdf_page, pdf_half));
 CREATE TABLE topics (                 -- each book's own table of contents, as a tree
   id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id), parent_id INTEGER REFERENCES topics(id), seq INTEGER NOT NULL, depth INTEGER NOT NULL,
-  topic_type TEXT NOT NULL DEFAULT 'section' CHECK (topic_type IN ('front_matter','part','chapter','section','subsection','appendix','glossary','index','exercise_unit','other')),
+  topic_type TEXT NOT NULL DEFAULT 'section' CHECK (topic_type IN ('front_matter','part','chapter','section','subsection','subsubsection','appendix','glossary','index','exercise_unit','other')),
   number_label TEXT,                  -- '3.2.1', 'Chapitre 7', 'II.' exactly as printed
-  title TEXT NOT NULL, start_page_id INTEGER REFERENCES pages(id), end_page_id INTEGER REFERENCES pages(id));
+  title TEXT NOT NULL, start_page_id INTEGER REFERENCES pages(id), end_page_id INTEGER REFERENCES pages(id),
+  path TEXT, printed_page TEXT, pdf_page INTEGER, pdf_half TEXT, y REAL, end_pdf_page INTEGER, end_y REAL,   -- v3: open the PDF at the heading
+  located TEXT, book_topic_id INTEGER);          -- v3: 'heading' | 'link' | 'page'; id in the per-book database
 CREATE TABLE passages (               -- units of source text, in reading order, under a topic
   id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL REFERENCES topics(id), page_id INTEGER NOT NULL REFERENCES pages(id), seq INTEGER NOT NULL,
   parent_passage_id INTEGER REFERENCES passages(id),     -- boxes nested in a passage
-  kind TEXT NOT NULL CHECK (kind IN ('definition','explanation','case','remark','warning','test','observation','list','table','note','example_block','bibliography')),
+  kind TEXT NOT NULL CHECK (kind IN ('heading','definition','explanation','case','remark','warning','test','observation','list','table','note','example_block','bibliography','other')),
   label TEXT,                         -- '1°', 'Remarque', 'Attention', 'Test 2' ...
-  heading TEXT, text TEXT NOT NULL, lang TEXT NOT NULL DEFAULT 'fr');
+  heading TEXT, text TEXT NOT NULL, lang TEXT NOT NULL DEFAULT 'fr',
+  y0 REAL, y1 REAL);                  -- v3: position on the page
 CREATE TABLE source_refs (            -- the book's own pointers: margin notes ('➤ L'adverbe 3.6 p. 188'), 'voir §123', glossary asterisks
   id INTEGER PRIMARY KEY, from_passage_id INTEGER REFERENCES passages(id), from_topic_id INTEGER REFERENCES topics(id),
-  raw_text TEXT NOT NULL, ref_kind TEXT NOT NULL DEFAULT 'see' CHECK (ref_kind IN ('see','see_also','contrast','prerequisite','glossary','exercise')),
-  to_topic_id INTEGER REFERENCES topics(id), to_page_id INTEGER REFERENCES pages(id), resolved INTEGER NOT NULL DEFAULT 0);
+  raw_text TEXT NOT NULL, ref_kind TEXT NOT NULL DEFAULT 'see' CHECK (ref_kind IN ('see','see_also','contrast','prerequisite','glossary','exercise','toc','index','pdf_link')),
+  to_topic_id INTEGER REFERENCES topics(id), to_page_id INTEGER REFERENCES pages(id), resolved INTEGER NOT NULL DEFAULT 0,
+  from_page_id INTEGER REFERENCES pages(id), x0 REAL, y0 REAL, x1 REAL, y1 REAL, to_y REAL);   -- v3: where the reference is printed
 CREATE TABLE index_entries (          -- the book's index of notions: term -> pages (a free map from words to topics)
-  id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id), parent_id INTEGER REFERENCES index_entries(id), term TEXT NOT NULL);
-CREATE TABLE index_locations (entry_id INTEGER NOT NULL REFERENCES index_entries(id), page_id INTEGER REFERENCES pages(id), topic_id INTEGER REFERENCES topics(id), is_main INTEGER NOT NULL DEFAULT 0);
+  id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id), parent_id INTEGER REFERENCES index_entries(id), term TEXT NOT NULL,
+  raw TEXT, page_id INTEGER REFERENCES pages(id));   -- v3: the index line as printed, and the index page it is on
+CREATE TABLE index_locations (entry_id INTEGER NOT NULL REFERENCES index_entries(id), page_id INTEGER REFERENCES pages(id), topic_id INTEGER REFERENCES topics(id), is_main INTEGER NOT NULL DEFAULT 0,
+  printed_page TEXT);
 CREATE TABLE glossary_entries (id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id), term TEXT NOT NULL, definition TEXT NOT NULL, page_id INTEGER REFERENCES pages(id), concept_id INTEGER);
 
 -- ============ B. CONCEPT LAYER (book-independent) ============
 CREATE TABLE concepts (
   id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES concepts(id), slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('word_class','function','construction','mood_tense','phenomenon','unit','text_level','orthography','phonology','lexicon','other')),
-  description TEXT);
+  description TEXT,
+  tree TEXT, name_en TEXT, ord INTEGER, depth INTEGER, path TEXT,   -- v3: hierarchy ('pos','verbcat','unit','function'), English name, order among siblings
+  origin TEXT NOT NULL DEFAULT 'curated', status TEXT NOT NULL DEFAULT 'draft');
 CREATE TABLE concept_labels (         -- each book's own name for the notion (terminology differs: conjonctive / complétive / essentielle)
   concept_id INTEGER NOT NULL REFERENCES concepts(id), label TEXT NOT NULL, source_id INTEGER REFERENCES sources(id),
   label_type TEXT NOT NULL DEFAULT 'source_term' CHECK (label_type IN ('preferred','alternative','source_term','abbreviation','traditional','rectified')),
   PRIMARY KEY (concept_id, label, source_id));
 CREATE TABLE concept_relations (from_concept_id INTEGER NOT NULL REFERENCES concepts(id), to_concept_id INTEGER NOT NULL REFERENCES concepts(id),
-  relation TEXT NOT NULL CHECK (relation IN ('related','contrasts_with','prerequisite','synonym','part_of')), note TEXT, PRIMARY KEY (from_concept_id, to_concept_id, relation));
+  relation TEXT NOT NULL CHECK (relation IN ('related','contrasts_with','prerequisite','synonym','part_of','realized_by','is_a')), note TEXT, PRIMARY KEY (from_concept_id, to_concept_id, relation));   -- v3: realized_by links a function to the classes/units that fill it
 CREATE TABLE topic_concepts (         -- alignment of a book's topic with the shared concepts, with how well they match
   topic_id INTEGER NOT NULL REFERENCES topics(id), concept_id INTEGER NOT NULL REFERENCES concepts(id),
-  relation TEXT NOT NULL DEFAULT 'same' CHECK (relation IN ('same','broader','narrower','overlaps')),
-  status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','confirmed','rejected')), PRIMARY KEY (topic_id, concept_id));
+  relation TEXT NOT NULL DEFAULT 'same' CHECK (relation IN ('same','broader','narrower','overlaps','defines','mentions')),
+  status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','confirmed','rejected')),
+  score REAL, method TEXT,            -- v3: how the alignment was found ('title', 'parent', 'index') and how sure it is
+  PRIMARY KEY (topic_id, concept_id));
+CREATE TABLE concept_definitions (    -- v3: the project's own definition, and each book's definition passage, side by side
+  id INTEGER PRIMARY KEY, concept_id INTEGER NOT NULL REFERENCES concepts(id), text TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK (origin IN ('extracted','curated','generated')), source_id INTEGER REFERENCES sources(id),
+  topic_id INTEGER REFERENCES topics(id), passage_id INTEGER REFERENCES passages(id), page_id INTEGER REFERENCES pages(id), y REAL);
+CREATE TABLE concept_examples (       -- v3: examples attached to a concept (curated ones, and the books' own)
+  concept_id INTEGER NOT NULL REFERENCES concepts(id), example_id INTEGER NOT NULL REFERENCES examples(id), ord INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (concept_id, example_id));
 
 -- ============ C. RULE LAYER ============
 CREATE TABLE levels (id INTEGER PRIMARY KEY, scheme TEXT NOT NULL, code TEXT NOT NULL, ord INTEGER NOT NULL, UNIQUE (scheme, code));   -- CEFR A1..C2, school years, 'CAPES' ...
@@ -86,7 +106,8 @@ CREATE TABLE examples (
   is_correct INTEGER NOT NULL DEFAULT 1, norm_status TEXT NOT NULL DEFAULT 'standard' CHECK (norm_status IN ('standard','tolerated','disputed','nonstandard','archaic')),
   register TEXT, region TEXT, corrected_example_id INTEGER REFERENCES examples(id),
   gloss TEXT,                         -- the book's own comment: 'Rapport de lieu.', '(= pour parler franchement)'
-  citation_id INTEGER REFERENCES citations(id), origin TEXT NOT NULL DEFAULT 'extracted' CHECK (origin IN ('extracted','curated','generated')));
+  citation_id INTEGER REFERENCES citations(id), origin TEXT NOT NULL DEFAULT 'extracted' CHECK (origin IN ('extracted','curated','generated')),
+  source_id INTEGER REFERENCES sources(id), topic_id INTEGER REFERENCES topics(id), page_id INTEGER REFERENCES pages(id), y REAL);   -- v3: direct trace to the page
 CREATE TABLE example_spans (          -- annotated parts: the tested word (cloze), the error, the correction, grammatical roles
   id INTEGER PRIMARY KEY, example_id INTEGER NOT NULL REFERENCES examples(id), start_char INTEGER NOT NULL, end_char INTEGER NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('target','trigger','error','correction','function','word_class','other')), label TEXT, concept_id INTEGER REFERENCES concepts(id), note TEXT);
@@ -136,6 +157,7 @@ CREATE TABLE review_log (id INTEGER PRIMARY KEY, tbl TEXT NOT NULL, row_id INTEG
 
 CREATE UNIQUE INDEX ux_exercise ON exercises(source_id, topic_id, number_label);   -- numbering restarts in every unit of the workbook, so the unit is part of the key
 CREATE INDEX ix_topics ON topics(source_id, parent_id); CREATE INDEX ix_passages ON passages(topic_id, seq); CREATE INDEX ix_refs ON source_refs(from_passage_id);
-CREATE INDEX ix_topic_concepts ON topic_concepts(concept_id); CREATE INDEX ix_rule_concepts ON rule_concepts(concept_id); CREATE INDEX ix_rule_examples ON rule_examples(example_id);
+CREATE INDEX ix_topic_concepts ON topic_concepts(concept_id); CREATE INDEX ix_concept_parent ON concepts(parent_id, ord); CREATE INDEX ix_concept_defs ON concept_definitions(concept_id);
+CREATE INDEX ix_pages_src ON pages(source_id, pdf_page); CREATE INDEX ix_topics_src ON topics(source_id, seq); CREATE INDEX ix_examples_topic ON examples(topic_id); CREATE INDEX ix_refs_page ON source_refs(from_page_id); CREATE INDEX ix_rule_concepts ON rule_concepts(concept_id); CREATE INDEX ix_rule_examples ON rule_examples(example_id);
 CREATE INDEX ix_items ON exercise_items(part_id); CREATE INDEX ix_xlinks ON xlinks(src_kind, src_id); CREATE INDEX ix_index_terms ON index_entries(source_id, term);
 CREATE VIRTUAL TABLE search_fts USING fts5(kind, title, text, ref_id UNINDEXED, tokenize='unicode61 remove_diacritics 2');
