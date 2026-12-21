@@ -27,7 +27,7 @@ import server as Q            # data access shared with the browser GUI
 C = Q.C
 
 from PyQt5.QtCore import Qt, QRectF, QPointF, QUrl, QTimer, QSettings, QThread, pyqtSignal
-from PyQt5.QtGui import (QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap, QDesktopServices,
+from PyQt5.QtGui import (QIcon, QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap, QDesktopServices,
                          QKeySequence)
 from PyQt5.QtWidgets import (QApplication, QPlainTextEdit, QGraphicsItem, QDockWidget, QAction, QToolBar, QMainWindow, QWidget, QTabWidget, QSplitter, QVBoxLayout, QHBoxLayout,
                              QGraphicsView, QGraphicsScene, QGraphicsRectItem, QGraphicsSimpleTextItem,
@@ -243,6 +243,39 @@ ASK_HELP = ("<p class='muted'>La question est envoyée à l’API Claude d’Ant
             "Modèle : <code>GRAMMAR_LLM_MODEL</code> (par défaut claude-opus-5-5).</p>")
 
 
+def tool_icon(kind):
+    """Small drawn icons for the toolbar (no image files to ship)."""
+    dpr = QApplication.instance().devicePixelRatio()
+    pm = QPixmap(int(32 * dpr), int(32 * dpr)); pm.setDevicePixelRatio(dpr); pm.fill(Qt.transparent)
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    ink = QColor("#3b4a5a")
+    p.setPen(QPen(ink, 2.2, cap=Qt.RoundCap, join=Qt.RoundJoin))
+    if kind == "Hiérarchies":                        # a small tree of boxes
+        p.setBrush(QColor("#dbe8f7"))
+        p.drawRoundedRect(QRectF(11, 3, 10, 7), 2, 2)
+        p.drawLine(QPointF(16, 10), QPointF(16, 15)); p.drawLine(QPointF(7, 15), QPointF(25, 15))
+        p.drawLine(QPointF(7, 15), QPointF(7, 20)); p.drawLine(QPointF(25, 15), QPointF(25, 20))
+        p.setBrush(QColor("#fbe3cf"))
+        p.drawRoundedRect(QRectF(2, 20, 10, 7), 2, 2); p.drawRoundedRect(QRectF(20, 20, 10, 7), 2, 2)
+    elif kind == "Recherche":                        # a magnifying glass
+        p.setBrush(QColor("#eef3f8"))
+        p.drawEllipse(QRectF(4, 4, 16, 16))
+        p.setPen(QPen(ink, 3.2, cap=Qt.RoundCap)); p.drawLine(QPointF(18, 18), QPointF(28, 28))
+    elif kind == "Phrase":                           # dependency arcs over words
+        p.setBrush(Qt.NoBrush)
+        path = QPainterPath(QPointF(5, 20)); path.cubicTo(5, 6, 20, 6, 20, 20); p.drawPath(path)
+        path = QPainterPath(QPointF(13, 20)); path.cubicTo(13, 10, 27, 10, 27, 20); p.setPen(QPen(QColor("#c4620a"), 2.2)); p.drawPath(path)
+        p.setPen(QPen(ink, 3, cap=Qt.RoundCap))
+        for x0, x1 in ((3, 9), (12, 21), (24, 29)):
+            p.drawLine(QPointF(x0, 26), QPointF(x1, 26))
+    else:                                            # back / forward arrows
+        d = -1 if kind == "back" else 1
+        p.drawLine(QPointF(16 - 9 * d, 16), QPointF(16 + 9 * d, 16))
+        p.drawLine(QPointF(16 + 9 * d, 16), QPointF(16 + 2 * d, 9)); p.drawLine(QPointF(16 + 9 * d, 16), QPointF(16 + 2 * d, 23))
+    p.end()
+    return QIcon(pm)
+
+
 class AskWorker(QThread):
     """Runs ask.ask() off the interface thread."""
     done = pyqtSignal(str, object, str)
@@ -340,19 +373,22 @@ class App(QMainWindow):
         for d in (self.d_hier, self.d_phrase, self.d_search):
             d.setFloating(True); d.hide()
         tb = QToolBar("Outils"); tb.setObjectName("tools"); tb.setMovable(False)
-        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        tb.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        from PyQt5.QtCore import QSize
+        tb.setIconSize(QSize(26, 26))
         self.addToolBar(Qt.TopToolBarArea, tb)
         tb.addWidget(QLabel("  <b>Référence grammaticale</b>   "))
         menu = self.menuBar().addMenu("Fenêtres")
         for d, label, key, tip in ((self.d_hier, "Hiérarchies", "Ctrl+1", "Les arbres des notions : natures, catégories du verbe, unités, fonctions"),
                                    (self.d_search, "Recherche", "Ctrl+2", "Chercher une notion, un titre de section ou un passage des livres"),
                                    (self.d_phrase, "Phrase", "Ctrl+3", "Analyser une phrase et poser une question à son sujet")):
-            act = QAction(f"{label} ↗", self); act.setShortcut(QKeySequence(key)); act.setToolTip(f"{tip}  ({key.replace('Ctrl', '⌘')})")
+            act = QAction(tool_icon(label), label, self); act.setShortcut(QKeySequence(key))
+            act.setToolTip(f"<b>{label}</b><br>{tip}<br>({key.replace('Ctrl', '⌘')})")
             act.triggered.connect(lambda _, d=d: self.launch(d))
             tb.addAction(act); menu.addAction(act)
         tb.addSeparator()
-        for label, fn in (("◀", self.go_back), ("▶", self.go_forward)):
-            act = QAction(label, self); act.triggered.connect(fn); act.setToolTip("Précédent (⌘[)" if label == "◀" else "Suivant (⌘])"); tb.addAction(act)
+        for label, fn, tip in (("back", self.go_back, "<b>Précédent</b><br>(⌘[)"), ("forward", self.go_forward, "<b>Suivant</b><br>(⌘])")):
+            act = QAction(tool_icon(label), tip, self); act.triggered.connect(fn); act.setToolTip(tip); tb.addAction(act)
         menu.addSeparator()
         for label, fn in (("Détacher les fenêtres ouvertes", lambda: self.float_all(True)),
                           ("Ancrer les fenêtres ouvertes dans la fenêtre principale", lambda: self.float_all(False)),
