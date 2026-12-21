@@ -1,10 +1,10 @@
 """Desktop interface (PyQt5) to the unified grammar database: the same views as the browser GUI.
 
 The main window is the grammar reference (the books: outline, text, PDF pages). Its toolbar launches the
-Hiérarchies, Recherche and Phrase windows: they open as separate windows, which can also be docked into the main
-window (drag them, or double-click their title bar). Sections clicked in them open in the reference; notions clicked
-in the reference open in Hiérarchies. The Phrase window can send the sentence, its analysis and a question to
-Claude (src/ask.py) and links the notions of the answer. The layout is kept between sessions.
+Hiérarchies, Recherche and Phrase tools, each in its own separate window. Sections clicked in them open in the
+reference; notions clicked in the reference open in Hiérarchies. The Phrase window can send the sentence, its analysis
+and a question to Claude (src/ask.py): the answer also lists the sentence's errors and better formulations, and links
+the notions it cites. Window sizes and places are kept between sessions.
 
 Usage: python3 src/gui/desktop.py [--db data/grammar.db]
 
@@ -37,7 +37,7 @@ C = Q.C
 from PyQt5.QtCore import Qt, QRectF, QPointF, QUrl, QTimer, QSettings, QThread, pyqtSignal
 from PyQt5.QtGui import (QIcon, QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap, QDesktopServices,
                          QKeySequence)
-from PyQt5.QtWidgets import (QApplication, QPlainTextEdit, QGraphicsItem, QDockWidget, QAction, QToolBar, QMainWindow, QWidget, QTabWidget, QSplitter, QVBoxLayout, QHBoxLayout,
+from PyQt5.QtWidgets import (QApplication, QPlainTextEdit, QGraphicsItem, QAction, QToolBar, QMainWindow, QWidget, QTabWidget, QSplitter, QVBoxLayout, QHBoxLayout,
                              QGraphicsView, QGraphicsScene, QGraphicsRectItem, QGraphicsSimpleTextItem,
                              QGraphicsPathItem, QTextBrowser, QTreeWidget, QTreeWidgetItem, QLineEdit, QComboBox,
                              QCheckBox, QPushButton, QLabel, QScrollArea, QSpinBox, QListWidget, QListWidgetItem,
@@ -245,6 +245,8 @@ class Diagram(QGraphicsView):
             self.ensureVisible(it, 60, 60)
 
 
+CHECK_QUESTION = "Cette phrase est-elle correcte ? Relève ses erreurs et propose de meilleures formulations."
+
 ASK_HELP = ("<p class='muted'>La question est envoyée à l’API Claude d’Anthropic (paquet Python <code>anthropic</code>). "
             "Identifiants : <code>ant auth login</code> (connexion à la Claude Console, qui n’est pas le compte claude.ai), "
             "ou la variable d’environnement <code>ANTHROPIC_API_KEY</code> définie avant de lancer l’application. "
@@ -319,6 +321,18 @@ class AskWorker(QThread):
             self.done.emit(question, None, f"{type(e).__name__} : {e}")
 
 
+class ToolWindow(QWidget):
+    """A separate window for one tool (Hiérarchies, Recherche, Phrase); app shortcuts work in it too."""
+
+    def __init__(self, app, name):
+        super().__init__(app, Qt.Window)
+        self.name, self.placed = name, False
+        for key, fn in (("Ctrl+1", lambda: app.launch(app.d_hier)), ("Ctrl+2", lambda: app.launch(app.d_search)),
+                        ("Ctrl+3", lambda: app.launch(app.d_phrase)), ("Ctrl+[", app.go_back), ("Ctrl+]", app.go_forward),
+                        ("Ctrl+0", lambda: (app.raise_(), app.activateWindow())), ("Ctrl+W", self.close)):
+            QShortcut(QKeySequence(key), self, fn)
+
+
 class FitScroll(QScrollArea):
     """The PDF page area: re-renders the page to the new size after a resize (debounced)."""
 
@@ -389,13 +403,10 @@ class App(QMainWindow):
 
         self.fit_mode = "page"
         self.setCentralWidget(self.build_books_tab())
-        self.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
-        self.setTabPosition(Qt.AllDockWidgetAreas, QTabWidget.North)
-        self.d_hier = self.make_dock("Hiérarchies", "hierarchies", self.build_diagram_tab(), Qt.LeftDockWidgetArea)
-        self.d_phrase = self.make_dock("Phrase", "phrase", self.build_phrase_tab(), Qt.LeftDockWidgetArea)
-        self.d_search = self.make_dock("Recherche", "search", self.build_search_tab(), Qt.LeftDockWidgetArea)
-        for d in (self.d_hier, self.d_phrase, self.d_search):
-            d.setFloating(True); d.hide()
+        self.settings = QSettings("french-grammar-db", "desktop")
+        self.d_hier = self.make_window("Hiérarchies", "hierarchies", self.build_diagram_tab())
+        self.d_phrase = self.make_window("Phrase", "phrase", self.build_phrase_tab())
+        self.d_search = self.make_window("Recherche", "search", self.build_search_tab())
         tb = QToolBar("Outils"); tb.setObjectName("tools"); tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonIconOnly)
         from PyQt5.QtCore import QSize
@@ -414,15 +425,9 @@ class App(QMainWindow):
         for label, fn, tip in (("back", self.go_back, "<b>Précédent</b><br>(⌘[)"), ("forward", self.go_forward, "<b>Suivant</b><br>(⌘])")):
             act = QAction(tool_icon(label), tip, self); act.triggered.connect(fn); act.setToolTip(tip); tb.addAction(act)
         menu.addSeparator()
-        for label, fn in (("Détacher les fenêtres ouvertes", lambda: self.float_all(True)),
-                          ("Ancrer les fenêtres ouvertes dans la fenêtre principale", lambda: self.float_all(False)),
-                          ("Fermer les fenêtres d'outils", self.default_layout)):
-            act = QAction(label, self); act.triggered.connect(fn); menu.addAction(act)
-        self.settings = QSettings("french-grammar-db", "desktop")
-        self._default_state = self.saveState()
-        if self.settings.value("geometry2"):
-            self.restoreGeometry(self.settings.value("geometry2"))
-            self.restoreState(self.settings.value("state2"))
+        act = QAction("Fermer les fenêtres d'outils", self); act.triggered.connect(self.close_tools); menu.addAction(act)
+        if self.settings.value("geometry3"):
+            self.restoreGeometry(self.settings.value("geometry3"))
 
         cnt = self.meta["counts"]
         sb = QStatusBar(); self.setStatusBar(sb)
@@ -441,45 +446,40 @@ class App(QMainWindow):
         self.draw_tree()
 
     # -------------------------------------------------------------- windows
-    def make_dock(self, title, name, widget, area):
-        d = QDockWidget(title, self)
-        d.setObjectName(name)                     # needed to save and restore the layout
-        d.setWidget(widget)
-        d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetClosable)
-        self.addDockWidget(area, d)
-        return d
+    def make_window(self, title, name, widget):
+        """A tool window: a separate top-level window (not docked), its size and place remembered."""
+        w = ToolWindow(self, name)
+        w.setWindowTitle(f"{title} — Base grammaticale du français")
+        lay = QVBoxLayout(w); lay.setContentsMargins(0, 0, 0, 0); lay.addWidget(widget)
+        w.hide()
+        return w
 
     def show_dock(self, d):
-        if d.isHidden():
-            self.launch(d)
-        d.show(); d.raise_()
-        if d.isFloating():
-            d.activateWindow()
+        self.launch(d)
 
     def launch(self, d):
-        """Open one of the tool windows as a separate window, placed over the main window, unless it is docked."""
-        if d.isHidden() and d.isFloating():
-            g = self.geometry()
-            i = (self.d_hier, self.d_search, self.d_phrase).index(d)
-            w, h = (int(g.width() * 0.8), int(g.height() * 0.85)) if d is not self.d_search else (620, int(g.height() * 0.7))
-            d.setGeometry(g.x() + 40 + 40 * i, g.y() + 60 + 30 * i, w, h)
+        """Show a tool window (first time: placed over the main window, or where it was last time) and bring it to the front."""
+        if not d.placed:
+            d.placed = True
+            if self.settings.value("win/" + d.name):
+                d.restoreGeometry(self.settings.value("win/" + d.name))
+            else:
+                g = self.geometry()
+                i = (self.d_hier, self.d_search, self.d_phrase).index(d)
+                w, h = (int(g.width() * 0.8), int(g.height() * 0.85)) if d is not self.d_search else (620, int(g.height() * 0.7))
+                d.setGeometry(g.x() + 40 + 40 * i, g.y() + 60 + 30 * i, w, h)
         d.show(); d.raise_(); d.activateWindow()
 
-    def float_all(self, on):
-        for i, d in enumerate((self.d_hier, self.d_search, self.d_phrase)):
-            if d.isHidden():
-                continue
-            d.setFloating(on)
-            if on:
-                g = self.geometry()
-                d.setGeometry(g.x() + 40 * (i + 1), g.y() + 40 * (i + 1), int(g.width() * 0.8), int(g.height() * 0.85))
-
-    def default_layout(self):
-        self.restoreState(self._default_state)
+    def close_tools(self):
+        for d in (self.d_hier, self.d_search, self.d_phrase):
+            d.close()
 
     def closeEvent(self, ev):
-        self.settings.setValue("geometry2", self.saveGeometry())
-        self.settings.setValue("state2", self.saveState())
+        self.settings.setValue("geometry3", self.saveGeometry())
+        for d in (self.d_hier, self.d_search, self.d_phrase):
+            if d.placed:
+                self.settings.setValue("win/" + d.name, d.saveGeometry())
+            d.close()
         super().closeEvent(ev)
 
     # -------------------------------------------------------------- tab 1: diagram + concept panel
@@ -947,34 +947,38 @@ class App(QMainWindow):
         self.p_sentence = Browser(self); self.p_sentence.setMaximumHeight(34)
         self.p_sentence.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         ll.addWidget(self.p_sentence)
+        qrow = QHBoxLayout()
+        self.p_q = QLineEdit(); self.p_q.setPlaceholderText("Une question sur cette phrase ?  ex. : Pourquoi « que » et pas « qui » ?")
+        self.p_q.setStyleSheet("QLineEdit { border:1px solid #9aa4b2; border-radius:5px; padding:4px 6px; background:white; }"
+                               "QLineEdit:focus { border:2px solid #2f5aa8; }")
+        self.p_q.returnPressed.connect(self.ask_question)
+        btn = ("QPushButton { background:#2f5aa8; color:white; border-radius:5px; padding:5px 12px; }"
+               "QPushButton:disabled { background:#9aa9c4; }")
+        self.p_ask = QPushButton("Demander à Claude"); self.p_ask.clicked.connect(self.ask_question); self.p_ask.setStyleSheet(btn)
+        self.p_ask.setToolTip("Envoie la phrase, son analyse et la question au modèle " + os.environ.get("GRAMMAR_LLM_MODEL", "claude-opus-5-5"))
+        self.p_check = QPushButton("Corriger la phrase"); self.p_check.setStyleSheet(btn.replace("#2f5aa8", "#1a7f37"))
+        self.p_check.setToolTip("Demande à Claude les erreurs de la phrase et de meilleures formulations")
+        self.p_check.clicked.connect(lambda: self.ask_question(CHECK_QUESTION))
+        qrow.addWidget(QLabel("Question :")); qrow.addWidget(self.p_q, 1); qrow.addWidget(self.p_ask); qrow.addWidget(self.p_check)
+        ll.addLayout(qrow)
+        ok, why = claude_status()
+        self.p_status = QLabel(("<span style='color:#1a7f37'>● Claude prêt</span> — " if ok else "<span style='color:#b54708'>● Claude pas encore configuré</span> — ") + why)
+        self.p_status.setWordWrap(True); self.p_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        ll.addWidget(self.p_status)
         vsplit = QSplitter(Qt.Vertical)
+        self.p_answer = Browser(self)
+        self.p_answer.setHtml("<p class='muted'>Posez une question sur la phrase, ou demandez-en la correction : la réponse s’affiche ici, "
+                              "avec les erreurs relevées, de meilleures formulations et des liens vers les notions et les sections des livres. "
+                              "Les questions suivantes prolongent la même conversation tant que la phrase ne change pas.</p>")
         self.p_view = QGraphicsView(QGraphicsScene(self))
         self.p_view.setRenderHint(QPainter.Antialiasing); self.p_view.setRenderHint(QPainter.TextAntialiasing)
         self.p_view.setBackgroundBrush(QBrush(QColor("#f7f6f2")))
         self.p_view.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.p_table = Browser(self)
-        vsplit.addWidget(self.p_view); vsplit.addWidget(self.p_table); vsplit.setSizes([360, 360])
+        for wdg in (self.p_answer, self.p_view, self.p_table):
+            vsplit.addWidget(wdg)
+        vsplit.setSizes([260, 330, 260])
         ll.addWidget(vsplit, 1)
-        qbox = QWidget(); ql = QVBoxLayout(qbox); ql.setContentsMargins(0, 4, 0, 0)
-        qrow = QHBoxLayout()
-        self.p_q = QLineEdit(); self.p_q.setPlaceholderText("Une question sur cette phrase ?  ex. : Pourquoi « que » et pas « qui » ?")
-        self.p_q.returnPressed.connect(self.ask_question)
-        self.p_ask = QPushButton("Demander à Claude"); self.p_ask.clicked.connect(self.ask_question)
-        self.p_ask.setToolTip("Envoie la phrase, son analyse et la question au modèle " + os.environ.get("GRAMMAR_LLM_MODEL", "claude-opus-5-5"))
-        self.p_ask.setStyleSheet("QPushButton { background:#2f5aa8; color:white; border-radius:5px; padding:4px 12px; }"
-                                 "QPushButton:disabled { background:#9aa9c4; }")
-        qrow.addWidget(QLabel("Question :")); qrow.addWidget(self.p_q, 1); qrow.addWidget(self.p_ask)
-        ql.addLayout(qrow)
-        ok, why = claude_status()
-        self.p_status = QLabel(("<span style='color:#1a7f37'>● Claude prêt</span> — " if ok else "<span style='color:#b54708'>● Claude pas encore configuré</span> — ") + why)
-        self.p_status.setWordWrap(True); self.p_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        ql.addWidget(self.p_status)
-        self.p_answer = Browser(self)
-        self.p_answer.setHtml("<p class='muted'>Posez une question sur la phrase analysée : la réponse s’affiche ici, avec des liens vers "
-                              "les notions et les sections des livres qu’elle cite. Les questions suivantes prolongent la même conversation "
-                              "tant que la phrase ne change pas.</p>")
-        ql.addWidget(self.p_answer, 1)
-        vsplit.addWidget(qbox); vsplit.setSizes([300, 160, 420])
         self.p_history, self.p_worker = [], None
         self.p_panel = Browser(self)
         self.p_panel.setHtml("<p class='muted'>Analysez une phrase, puis cliquez sur un mot, une fonction (au-dessus des flèches) "
@@ -1007,15 +1011,15 @@ class App(QMainWindow):
             QApplication.restoreOverrideCursor()
         self.draw_phrase()
 
-    def ask_question(self):
-        q = self.p_q.text().strip()
+    def ask_question(self, q=None):
+        q = (q or self.p_q.text()).strip()
         if not q or self.p_worker:
             return
         if not self.phrase or self.phrase["text"] != self.p_text.toPlainText().strip():
             self.analyze_sentence()
             if not self.phrase:
                 return
-        self.p_ask.setEnabled(False); self.p_ask.setText("Claude réfléchit…")
+        self.p_ask.setEnabled(False); self.p_check.setEnabled(False); self.p_ask.setText("Claude réfléchit…")
         self.p_answer.setHtml(f"<p><b>Question :</b> {esc(q)}</p><p class='muted'>Envoi de la phrase et de son analyse à Claude…</p>")
         self.p_worker = AskWorker(self.phrase["text"], q, self.phrase, list(self.p_history))
         self.p_worker.done.connect(self.show_answer)
@@ -1023,11 +1027,11 @@ class App(QMainWindow):
 
     def show_answer(self, q, res, err):
         self.p_worker.wait(); self.p_worker = None
-        self.p_ask.setEnabled(True); self.p_ask.setText("Demander à Claude")
+        self.p_ask.setEnabled(True); self.p_check.setEnabled(True); self.p_ask.setText("Demander à Claude")
         if err:
             self.p_answer.setHtml(f"<p><b>Question :</b> {esc(q)}</p><p style='color:#b42318'>{esc(err)}</p>" + ASK_HELP)
             return
-        self.p_history.append((q, res["answer"]))
+        self.p_history.append((q, res))
         self.p_q.clear()
         import ask as K
         md = K.link_slugs(res["answer"], self.concept_by_slug, lambda c: f"[{c['name']}](concept:{c['id']})")
@@ -1041,7 +1045,17 @@ class App(QMainWindow):
                     secs.append(f"[{r['source']} {'p. ' + r['printed_page'] if r['printed_page'] else 'PDF ' + str(r['pdf_page'])} : "
                                 f"{(r['number_label'] + ' ') if r['number_label'] else ''}{r['title']}](topic:{r['topic_id']})")
             refs.append(f"- **[{c['name']}](concept:{c['id']})** : {n['why']}" + ("  \n  " + " · ".join(secs[:4]) if secs else ""))
-        doc = (f"**Question :** {q}\n\n{md}\n\n#### Notions et sections citées\n\n" + "\n".join(refs) +
+        link = lambda t: K.link_slugs(t, self.concept_by_slug, lambda c: f"[{c['name']}](concept:{c['id']})")
+        corr = ""
+        errs, better = res.get("errors") or [], res.get("better") or []
+        if errs:
+            corr += "#### Erreurs relevées\n\n" + "\n".join(
+                f"- « {e['passage']} » → **{e['correction']}** : {link(e['explanation'])}" for e in errs) + "\n\n"
+        elif res.get("correct", True):
+            corr += "*Aucune erreur relevée dans la phrase.*\n\n"
+        if better:
+            corr += "#### Formulations proposées\n\n" + "\n".join(f"- {b}" for b in better) + "\n\n"
+        doc = (f"**Question :** {q}\n\n{corr}{md}\n\n#### Notions et sections citées\n\n" + "\n".join(refs) +
                f"\n\n*Réponse de {res['model']} ; l’analyse automatique et la réponse sont à vérifier dans les grammaires.*")
         if len(self.p_history) > 1:
             doc += f"  *Question {len(self.p_history)} sur cette phrase.*"

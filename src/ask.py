@@ -19,6 +19,11 @@ Tu disposes de l'analyse automatique de la phrase (spaCy, qui peut se tromper : 
 et de la liste des notions de la base grammaticale du lecteur, chacune avec son identifiant (slug).
 
 Réponds en français, de façon précise et pédagogique, en t'appuyant sur les mots de la phrase.
+Quelle que soit la question, vérifie aussi la phrase elle-même : relève dans "errors" chaque erreur (orthographe, accord,
+conjugaison, construction, ponctuation, emploi d'un mot, registre inadapté), avec le passage fautif, sa correction et une
+explication courte ; mets "correct" à false s'il y en a. Dans "better", propose une à trois formulations plus correctes,
+plus naturelles ou plus élégantes (laisse la liste vide si la phrase est déjà bonne et que tu n'as rien de mieux).
+Ne compte pas comme erreur un choix de style acceptable ; signale-le plutôt dans la réponse.
 Chaque fois que tu emploies une notion de la liste, écris-la [[slug]] (par exemple [[subordonnee-relative]]) :
 l'interface en fera un lien vers la notion et les sections des grammaires qui la traitent. N'invente pas de slug.
 Utilise du Markdown simple (paragraphes, listes, *italique* pour les mots cités). Reste concis : quelques paragraphes.
@@ -56,7 +61,7 @@ def analysis_text(a):
 
 
 def ask(sentence, question, analysis, db_path, history=None):
-    """Returns {answer, notions:[{slug, why}], model}. history: earlier [(question, answer)] about the same sentence."""
+    """Returns {answer, notions:[{slug, why}], model}. history: earlier [(question, result dict)] about the same sentence."""
     import anthropic
     cs = concepts(db_path)
     slugs = [c["slug"] for c in cs]
@@ -65,18 +70,25 @@ def ask(sentence, question, analysis, db_path, history=None):
         "type": "object",
         "properties": {
             "answer": {"type": "string", "description": "Réponse en Markdown, notions écrites [[slug]]."},
+            "correct": {"type": "boolean", "description": "La phrase est-elle correcte ?"},
+            "errors": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"passage": {"type": "string"}, "correction": {"type": "string"},
+                               "explanation": {"type": "string", "description": "Courte, notions écrites [[slug]]."}},
+                "required": ["passage", "correction", "explanation"], "additionalProperties": False}},
+            "better": {"type": "array", "items": {"type": "string"}, "description": "Meilleures formulations de la phrase."},
             "notions": {"type": "array", "items": {
                 "type": "object",
                 "properties": {"slug": {"type": "string", "enum": slugs}, "why": {"type": "string"}},
                 "required": ["slug", "why"], "additionalProperties": False}},
         },
-        "required": ["answer", "notions"], "additionalProperties": False,
+        "required": ["answer", "correct", "errors", "better", "notions"], "additionalProperties": False,
     }
     context = f"Phrase : {sentence}\n\nAnalyse automatique :\n{analysis_text(analysis)}"
     messages = []
     for i, (q, ans) in enumerate(history or []):
         messages += [{"role": "user", "content": (context + "\n\n" if i == 0 else "") + "Question : " + q},
-                     {"role": "assistant", "content": json.dumps({"answer": ans, "notions": []}, ensure_ascii=False)}]
+                     {"role": "assistant", "content": json.dumps({k: v for k, v in ans.items() if k != "model"}, ensure_ascii=False)}]
     messages.append({"role": "user", "content": ("" if history else context + "\n\n") + "Question : " + question})
 
     client = anthropic.Anthropic()
