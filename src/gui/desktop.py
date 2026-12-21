@@ -1128,6 +1128,11 @@ def main():
     app.setApplicationName("Base grammaticale du français")
     w = App()
     w.show()
+    # Ctrl-C in the launching terminal quits (saving the window layout). Qt's event loop does not return to Python
+    # on its own, so a timer wakes the interpreter regularly to let it run the signal handler.
+    import signal
+    signal.signal(signal.SIGINT, lambda *_: (w.close(), app.quit()))
+    tick = QTimer(); tick.timeout.connect(lambda: None); tick.start(200)
     if a.concept:
         w.select_concept(a.concept)
     if a.topic:
