@@ -284,6 +284,22 @@ def tool_icon(kind):
     return QIcon(pm)
 
 
+def claude_status():
+    """(ready, explanation) for the question tool: the anthropic package and some credentials."""
+    try:
+        import anthropic  # noqa: F401
+    except ImportError:
+        return False, f"le paquet <code>anthropic</code> manque : <code>{esc(sys.executable)} -m pip install anthropic</code>"
+    model = os.environ.get("GRAMMAR_LLM_MODEL", "claude-opus-5-5")
+    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+        return True, f"clé d’API trouvée dans l’environnement, modèle {model} (chaque question est facturée)."
+    if os.path.isdir(os.path.expanduser("~/.config/anthropic")):
+        return True, f"connexion <code>ant auth login</code> trouvée, modèle {model} (chaque question est facturée)."
+    return False, ("aucun identifiant pour l’API Claude. Dans un terminal : <code>brew install anthropics/tap/ant</code> puis "
+                   "<code>ant auth login</code> (compte Claude Console, distinct de claude.ai), ou bien définissez "
+                   "<code>ANTHROPIC_API_KEY</code> avant de lancer l’application, puis relancez-la.")
+
+
 class AskWorker(QThread):
     """Runs ask.ask() off the interface thread."""
     done = pyqtSignal(str, object, str)
@@ -624,9 +640,11 @@ class App(QMainWindow):
         self.f_linked.toggled.connect(self.draw_tree)
 
         right = QWidget(); rl = QVBoxLayout(right); rl.setContentsMargins(6, 6, 6, 6)
-        self.topic_head = Browser(self); self.topic_head.setMaximumHeight(110)
-        self.topic_head.setHtml("<p class='muted'>Choisissez une section dans l’arbre : son texte (OCR ou couche texte du PDF) "
-                                "ou la page du PDF s’affiche ici.</p>")
+        # one line over the viewer: section title, book and page, notions (full path in the tooltip)
+        self.topic_head = QLabel("<span style='color:#667085'>Choisissez une section dans l’arbre.</span>")
+        self.topic_head.setTextFormat(Qt.RichText); self.topic_head.setWordWrap(False)
+        self.topic_head.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.topic_head.linkActivated.connect(lambda u: self.follow(QUrl(u)))
         rl.addWidget(self.topic_head)
         self.ttabs = QTabWidget()
         self.topic_text = Browser(self)
@@ -657,6 +675,7 @@ class App(QMainWindow):
         self.page_scroll.setStyleSheet("QScrollArea { background: #e9e7e1; }")
         pl.addWidget(self.page_scroll)
         self.ttabs.addTab(pdfw, "Page du PDF")
+        self.ttabs.setCurrentIndex(1)                     # the PDF page is the default view
         self.ttabs.currentChanged.connect(lambda i: i == 1 and self.topic and self.show_page(self.page_i))
         rl.addWidget(self.ttabs)
         split.addWidget(left); split.addWidget(right); split.setSizes([480, 900])
@@ -742,18 +761,16 @@ class App(QMainWindow):
             self.draw_tree(); it = self._items.get(tid)
         if it:
             self.tree.setCurrentItem(it); self.tree.scrollToItem(it)
-        head = (f"<div class='crumbs'><span class='src'>&nbsp;{esc(t['source'])}&nbsp;</span> "
-                + " › ".join(f"<a href='topic:{a['id']}'>{esc(((a['number_label'] or '') + ' ' + a['title']).strip())}</a>" for a in t["ancestors"])
-                + f"</div><h2>{esc(((t['number_label'] or '') + ' ' + t['title']).strip())}</h2><div class='muted'>")
-        head += (f"page {esc(t['printed_page'])} · " if t["printed_page"] else "") + f"PDF page {t['pdf_page']}"
-        if t["pdf_half"]:
-            head += " (" + ("gauche" if t["pdf_half"] == "L" else "droite") + ")"
-        head += " · position " + {"heading": "au titre", "link": "par signet"}.get(t["located"], "début de page")
+        title = esc(((t['number_label'] or '') + ' ' + t['title']).strip())
+        head = (f"<b style='font-size:14px'>{title}</b> &nbsp;<span style='color:#667085'>{esc(t['source'])}"
+                + (f", p. {esc(t['printed_page'])}" if t["printed_page"] else f", PDF p. {t['pdf_page']}") + "</span>")
         if t["concepts"]:
-            head += " · notions : " + ", ".join(
-                f"<a href='concept:{c['id']}' style='color:{TREE_COLORS.get(c['tree'], ('#2f5aa8',))[0]}' title='{REL.get(c['relation'], '')}'>{esc(c['name'])}</a>"
-                for c in t["concepts"][:12])
-        self.topic_head.setHtml(head + "</div>")
+            head += " &nbsp;· " + ", ".join(
+                f"<a href='concept:{c['id']}' style='color:{TREE_COLORS.get(c['tree'], ('#2f5aa8',))[0]}; text-decoration:none'>{esc(c['name'])}</a>"
+                for c in t["concepts"][:8])
+        self.topic_head.setText(head)
+        self.topic_head.setToolTip(" › ".join([t["source"]] + [((a["number_label"] or "") + " " + a["title"]).strip() for a in t["ancestors"]]
+                                              + [((t["number_label"] or "") + " " + t["title"]).strip()]))
         self.topic_text.setHtml(self.topic_text_html(t))
         src = self.sources[t["source_id"]]
         self.page_spin.blockSignals(True)
@@ -944,8 +961,14 @@ class App(QMainWindow):
         self.p_q.returnPressed.connect(self.ask_question)
         self.p_ask = QPushButton("Demander à Claude"); self.p_ask.clicked.connect(self.ask_question)
         self.p_ask.setToolTip("Envoie la phrase, son analyse et la question au modèle " + os.environ.get("GRAMMAR_LLM_MODEL", "claude-opus-5-5"))
+        self.p_ask.setStyleSheet("QPushButton { background:#2f5aa8; color:white; border-radius:5px; padding:4px 12px; }"
+                                 "QPushButton:disabled { background:#9aa9c4; }")
         qrow.addWidget(QLabel("Question :")); qrow.addWidget(self.p_q, 1); qrow.addWidget(self.p_ask)
         ql.addLayout(qrow)
+        ok, why = claude_status()
+        self.p_status = QLabel(("<span style='color:#1a7f37'>● Claude prêt</span> — " if ok else "<span style='color:#b54708'>● Claude pas encore configuré</span> — ") + why)
+        self.p_status.setWordWrap(True); self.p_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        ql.addWidget(self.p_status)
         self.p_answer = Browser(self)
         self.p_answer.setHtml("<p class='muted'>Posez une question sur la phrase analysée : la réponse s’affiche ici, avec des liens vers "
                               "les notions et les sections des livres qu’elle cite. Les questions suivantes prolongent la même conversation "
