@@ -31,13 +31,15 @@ except ImportError as e:   # started with a Python that lacks the packages: use 
         os.environ["GRAMMAR_REEXEC"] = "1"
         os.execv(_venv, [_venv, os.path.abspath(__file__)] + sys.argv[1:])
     sys.exit(f"{e} ({sys.executable}). Install the requirements: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
-import server as Q            # data access shared with the browser GUI
+import server as Q
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+import prefs as P            # data access shared with the browser GUI
 C = Q.C
 
-from PyQt5.QtCore import Qt, QRectF, QPointF, QUrl, QTimer, QSettings, QThread, pyqtSignal
+from PyQt5.QtCore import Qt, QRectF, QPointF, QUrl, QTimer, QSettings, QThread, pyqtSignal, QStringListModel
 from PyQt5.QtGui import (QIcon, QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap, QDesktopServices,
                          QKeySequence)
-from PyQt5.QtWidgets import (QApplication, QPlainTextEdit, QGraphicsItem, QAction, QToolBar, QMainWindow, QWidget, QTabWidget, QSplitter, QVBoxLayout, QHBoxLayout,
+from PyQt5.QtWidgets import (QApplication, QPlainTextEdit, QGraphicsItem, QAction, QToolBar, QCompleter, QMenu, QMainWindow, QWidget, QTabWidget, QSplitter, QVBoxLayout, QHBoxLayout,
                              QGraphicsView, QGraphicsScene, QGraphicsRectItem, QGraphicsSimpleTextItem,
                              QGraphicsPathItem, QTextBrowser, QTreeWidget, QTreeWidgetItem, QLineEdit, QComboBox,
                              QCheckBox, QPushButton, QLabel, QScrollArea, QSpinBox, QListWidget, QListWidgetItem,
@@ -292,14 +294,17 @@ def claude_status():
         import anthropic  # noqa: F401
     except ImportError:
         return False, f"le paquet <code>anthropic</code> manque : <code>{esc(sys.executable)} -m pip install anthropic</code>"
-    model = os.environ.get("GRAMMAR_LLM_MODEL", "claude-opus-5-5")
+    import ask as K
+    model, _, key = K.settings()
     if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
         return True, f"clé d’API trouvée dans l’environnement, modèle {model} (chaque question est facturée)."
+    if key:
+        return True, f"clé d’API lue dans {esc(P.CONFIG)}, modèle {model} (chaque question est facturée)."
     if os.path.isdir(os.path.expanduser("~/.config/anthropic")):
         return True, f"connexion <code>ant auth login</code> trouvée, modèle {model} (chaque question est facturée)."
     return False, ("aucun identifiant pour l’API Claude. Dans un terminal : <code>brew install anthropics/tap/ant</code> puis "
-                   "<code>ant auth login</code> (compte Claude Console, distinct de claude.ai), ou bien définissez "
-                   "<code>ANTHROPIC_API_KEY</code> avant de lancer l’application, puis relancez-la.")
+                   "<code>ant auth login</code> (compte Claude Console, distinct de claude.ai), ou bien mettez la clé dans "
+                   f"<code>{esc(P.CONFIG)}</code> (menu Fenêtres → Préférences…), puis relancez l’application.")
 
 
 class AskWorker(QThread):
@@ -401,7 +406,9 @@ class App(QMainWindow):
         self.free = None          # (pdf_page, half) when browsing the book outside the current section
         self.zoom = 1.0
 
-        self.fit_mode = "page"
+        self.cfg = P.load_config()
+        self.hist = P.History(int(self.cfg["history"].get("max_entries", 200)))
+        self.fit_mode = "width" if self.cfg["app"].get("fit") == "width" else "page"
         self.setCentralWidget(self.build_books_tab())
         self.settings = QSettings("french-grammar-db", "desktop")
         self.d_hier = self.make_window("Hiérarchies", "hierarchies", self.build_diagram_tab())
@@ -426,6 +433,19 @@ class App(QMainWindow):
             act = QAction(tool_icon(label), tip, self); act.triggered.connect(fn); act.setToolTip(tip); tb.addAction(act)
         menu.addSeparator()
         act = QAction("Fermer les fenêtres d'outils", self); act.triggered.connect(self.close_tools); menu.addAction(act)
+        menu.addSeparator()
+        act = QAction("Préférences… (config.toml)", self); act.setShortcut(QKeySequence("Ctrl+,"))
+        act.triggered.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(P.ensure_config()))); menu.addAction(act)
+        act = QAction("Effacer l'historique", self); act.triggered.connect(self.clear_history); menu.addAction(act)
+        if self.cfg.get("error"):
+            QTimer.singleShot(500, lambda: self.statusBar().showMessage("Préférences illisibles : " + self.cfg["error"], 15000))
+        self.en_box.setChecked(bool(self.cfg["app"].get("english_names")))
+        for wdg, kind in ((self.q, "search"), (self.f_text, "filter"), (self.p_q, "question")):
+            self.attach_history(wdg, kind)
+        self.refresh_sentence_menu()
+        recent = self.hist.get("sentence")
+        if recent:
+            self.p_text.setPlainText(recent[0])
         if self.settings.value("geometry3"):
             self.restoreGeometry(self.settings.value("geometry3"))
 
@@ -469,6 +489,38 @@ class App(QMainWindow):
                 w, h = (int(g.width() * 0.8), int(g.height() * 0.85)) if d is not self.d_search else (620, int(g.height() * 0.7))
                 d.setGeometry(g.x() + 40 + 40 * i, g.y() + 60 + 30 * i, w, h)
         d.show(); d.raise_(); d.activateWindow()
+
+    # -------------------------------------------------------------- history of inputs
+    def attach_history(self, line_edit, kind):
+        """Completion from earlier inputs of the same kind (typed text matches anywhere, most recent first)."""
+        model = QStringListModel(self.hist.get(kind))
+        comp = QCompleter(model, line_edit)
+        comp.setCaseSensitivity(Qt.CaseInsensitive); comp.setFilterMode(Qt.MatchContains)
+        line_edit.setCompleter(comp)
+        self._hist_models = getattr(self, "_hist_models", {}); self._hist_models[kind] = model
+
+    def remember(self, kind, value):
+        self.hist.add(kind, value)
+        if kind in getattr(self, "_hist_models", {}):
+            self._hist_models[kind].setStringList(self.hist.get(kind))
+        if kind == "sentence":
+            self.refresh_sentence_menu()
+
+    def refresh_sentence_menu(self):
+        m = self.p_recent.menu(); m.clear()
+        answers = self.hist.data.get("answers", {})
+        for t in self.hist.get("sentence")[:30]:
+            n = len(answers.get(t, []))
+            act = m.addAction((t if len(t) < 90 else t[:87] + "…") + (f"   ({n} réponse{'s' if n > 1 else ''})" if n else ""))
+            act.triggered.connect(lambda _, t=t: (self.p_text.setPlainText(t), self.analyze_sentence()))
+        self.p_recent.setEnabled(bool(m.actions()))
+
+    def clear_history(self):
+        self.hist.data = {}; self.hist.save()
+        for kind, model in getattr(self, "_hist_models", {}).items():
+            model.setStringList([])
+        self.refresh_sentence_menu()
+        self.statusBar().showMessage("Historique effacé.", 5000)
 
     def close_tools(self):
         for d in (self.d_hier, self.d_search, self.d_phrase):
@@ -675,7 +727,8 @@ class App(QMainWindow):
         self.page_scroll.setStyleSheet("QScrollArea { background: #e9e7e1; }")
         pl.addWidget(self.page_scroll)
         self.ttabs.addTab(pdfw, "Page du PDF")
-        self.ttabs.setCurrentIndex(1)                     # the PDF page is the default view
+        self.ttabs.setCurrentIndex(0 if self.cfg["app"].get("default_view") == "texte" else 1)   # PDF page by default
+        self.fit_box.setCurrentIndex(1 if self.fit_mode == "width" else 0)
         self.ttabs.currentChanged.connect(lambda i: i == 1 and self.topic and self.show_page(self.page_i))
         rl.addWidget(self.ttabs)
         split.addWidget(left); split.addWidget(right); split.setSizes([480, 900])
@@ -755,6 +808,8 @@ class App(QMainWindow):
         if not t:
             return
         self.topic, self.page_i = t, 0
+        if self.f_text.text().strip():
+            self.remember("filter", self.f_text.text())
         it = self._items.get(tid)
         if it is None and (self.f_text.text() or self.f_concept.currentData() or self.f_linked.isChecked()):
             self.f_text.clear(); self.f_concept.setCurrentIndex(0); self.f_linked.setChecked(False)
@@ -905,6 +960,7 @@ class App(QMainWindow):
     def open_result(self, it):
         d = it.data(Qt.UserRole)
         if d:
+            self.remember("search", self.q.text())
             self.select_concept(d[1]) if d[0] == "concept" else self.open_topic(d[1])
 
     # -------------------------------------------------------------- links and history
@@ -942,6 +998,10 @@ class App(QMainWindow):
             b = QToolButton(text=str(i + 1)); b.setToolTip(e)
             b.clicked.connect(lambda _, e=e: (self.p_text.setPlainText(e), self.analyze_sentence()))
             row.addWidget(b)
+        row.addSpacing(12)
+        self.p_recent = QToolButton(text="Phrases récentes ▾"); self.p_recent.setPopupMode(QToolButton.InstantPopup)
+        self.p_recent.setMenu(QMenu(self.p_recent)); self.p_recent.setToolTip("Les phrases déjà analysées (avec le nombre de réponses de Claude gardées)")
+        row.addWidget(self.p_recent)
         row.addStretch()
         ll.addLayout(row)
         self.p_sentence = Browser(self); self.p_sentence.setMaximumHeight(34)
@@ -1000,6 +1060,7 @@ class App(QMainWindow):
             self.phrase = A.analyze(text, self._cidx)
             self.p_sel = None
             self.p_history = []
+            self.remember("sentence", text)
         except Exception as e:      # spaCy or the model missing
             self.phrase = None
             self.p_view.scene().clear()
@@ -1010,11 +1071,19 @@ class App(QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
         self.draw_phrase()
+        past = self.hist.answers(text) if self.cfg["history"].get("keep_answers", True) else []
+        if past:
+            self.p_history = [(a["question"], a["result"]) for a in past]
+            self.render_answers(saved=True)
+        elif hasattr(self, "p_answer"):
+            self.p_answer.setHtml("<p class='muted'>Posez une question sur cette phrase, ou demandez-en la correction.</p>")
 
     def ask_question(self, q=None):
         q = (q or self.p_q.text()).strip()
         if not q or self.p_worker:
             return
+        if q != CHECK_QUESTION:
+            self.remember("question", q)
         if not self.phrase or self.phrase["text"] != self.p_text.toPlainText().strip():
             self.analyze_sentence()
             if not self.phrase:
@@ -1033,6 +1102,22 @@ class App(QMainWindow):
             return
         self.p_history.append((q, res))
         self.p_q.clear()
+        if self.cfg["history"].get("keep_answers", True):
+            self.hist.add_answer(self.phrase["text"], q, res)
+            self.refresh_sentence_menu()
+        self.render_answers()
+
+    def render_answers(self, saved=False):
+        """All the answers about the current sentence, the latest first."""
+        docs = [self.answer_md(q, r) for q, r in reversed(self.p_history)]
+        head = ""
+        if saved:
+            when = self.hist.answers(self.phrase["text"])[-1]["time"]
+            head = (f"*Réponses déjà obtenues pour cette phrase (dernière le {when}), gardées dans l’historique : "
+                    "pas de nouvel appel. Une nouvelle question prolonge la conversation.*\n\n")
+        self.p_answer.setMarkdown(head + "\n\n---\n\n".join(docs))
+
+    def answer_md(self, q, res):
         import ask as K
         md = K.link_slugs(res["answer"], self.concept_by_slug, lambda c: f"[{c['name']}](concept:{c['id']})")
         refs = []
@@ -1055,11 +1140,8 @@ class App(QMainWindow):
             corr += "*Aucune erreur relevée dans la phrase.*\n\n"
         if better:
             corr += "#### Formulations proposées\n\n" + "\n".join(f"- {b}" for b in better) + "\n\n"
-        doc = (f"**Question :** {q}\n\n{corr}{md}\n\n#### Notions et sections citées\n\n" + "\n".join(refs) +
-               f"\n\n*Réponse de {res['model']} ; l’analyse automatique et la réponse sont à vérifier dans les grammaires.*")
-        if len(self.p_history) > 1:
-            doc += f"  *Question {len(self.p_history)} sur cette phrase.*"
-        self.p_answer.setMarkdown(doc)
+        return (f"**Question :** {q}\n\n{corr}{md}\n\n#### Notions et sections citées\n\n" + "\n".join(refs) +
+                f"\n\n*Réponse de {res.get('model', 'Claude')} ; l’analyse automatique et la réponse sont à vérifier dans les grammaires.*")
 
     def phrase_concept(self, cid):
         self.p_panel.setHtml(f"<p><a href='concept:{cid}'>voir dans le diagramme des notions ↗</a></p>" + self.concept_html(Q.api_concept({}, cid)))
@@ -1194,7 +1276,7 @@ class App(QMainWindow):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--db", default=C.UNIFIED_DB)
+    ap.add_argument("--db", default=P.load_config()["app"].get("database") or C.UNIFIED_DB)
     ap.add_argument("--concept", type=int, help="open this concept id at start")
     ap.add_argument("--topic", type=int, help="open this section id at start")
     ap.add_argument("--phrase", help="analyse this sentence at start")

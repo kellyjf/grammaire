@@ -4,15 +4,24 @@ The answer comes back as JSON (structured outputs): a French explanation in Mark
 unified database are written [[slug]], plus the list of notions it relies on. The GUIs turn the slugs into links
 to the notions and to the book sections aligned with them.
 
-Credentials are read by the Anthropic SDK: `ant auth login` (Claude Console sign-in), or ANTHROPIC_API_KEY.
-GRAMMAR_LLM_MODEL and GRAMMAR_LLM_EFFORT override the model and the effort.
+Credentials: ANTHROPIC_API_KEY, else api_key in ~/.config/grammaire/config.toml, else an `ant auth login`
+(Claude Console) sign-in. Model and effort come from the same file; GRAMMAR_LLM_MODEL and GRAMMAR_LLM_EFFORT override them.
 
     python src/ask.py "Je crois qu'il ment." "Pourquoi « ment » est-il à l'indicatif ?"
 """
 import json, os, re, sqlite3, sys
 
-MODEL = os.environ.get("GRAMMAR_LLM_MODEL", "claude-opus-5-5")
-EFFORT = os.environ.get("GRAMMAR_LLM_EFFORT", "medium")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import prefs as P
+
+
+def settings():
+    """(model, effort, api_key or None): environment variables first, then ~/.config/grammaire/config.toml."""
+    c = P.load_config().get("claude", {})
+    model = os.environ.get("GRAMMAR_LLM_MODEL") or c.get("model") or "claude-opus-5-5"
+    effort = os.environ.get("GRAMMAR_LLM_EFFORT") or c.get("effort") or "medium"
+    key = None if (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")) else (c.get("api_key") or None)
+    return model, effort, key
 
 SYSTEM = """Tu es un grammairien du français qui répond aux questions d'un lecteur sur une phrase précise.
 Tu disposes de l'analyse automatique de la phrase (spaCy, qui peut se tromper : corrige-la si besoin, en le disant)
@@ -91,12 +100,13 @@ def ask(sentence, question, analysis, db_path, history=None):
                      {"role": "assistant", "content": json.dumps({k: v for k, v in ans.items() if k != "model"}, ensure_ascii=False)}]
     messages.append({"role": "user", "content": ("" if history else context + "\n\n") + "Question : " + question})
 
-    client = anthropic.Anthropic()
+    model, effort, key = settings()
+    client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
     r = client.beta.messages.create(
-        model=MODEL, max_tokens=16000,
+        model=model, max_tokens=16000,
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],   # the notion list is stable
         messages=messages,
-        output_config={"effort": EFFORT, "format": {"type": "json_schema", "schema": schema}},
+        output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
         betas=["server-side-fallback-2026-07-01"], fallbacks="default",   # another model answers if this one declines
     )
     if r.stop_reason == "refusal":
