@@ -23,6 +23,14 @@ The queries are those of server.py (imported), so the two interfaces always show
 """
 import sys, os, html, argparse, subprocess, unicodedata
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import PyQt5, pymupdf  # noqa: F401
+except ImportError as e:   # started with a Python that lacks the packages: use the project's .venv if there is one
+    _venv = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), ".venv", "bin", "python")
+    if os.path.exists(_venv) and os.path.realpath(sys.prefix) != os.path.realpath(os.path.dirname(os.path.dirname(_venv))) and not os.environ.get("GRAMMAR_REEXEC"):
+        os.environ["GRAMMAR_REEXEC"] = "1"
+        os.execv(_venv, [_venv, os.path.abspath(__file__)] + sys.argv[1:])
+    sys.exit(f"{e} ({sys.executable}). Install the requirements: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
 import server as Q            # data access shared with the browser GUI
 C = Q.C
 

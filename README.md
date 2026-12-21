@@ -67,8 +67,11 @@ python3 src/gui/server.py --port 8765
 ```
 Then open http://localhost:8765. Or use the desktop version (PyQt5), which has the same views:
 ```bash
-python3 src/gui/desktop.py
-``` Each script also takes a single book code (`pbu`, `precis`, `etudiant`, `enseignant`).
+./grammaire
+```
+`./grammaire` runs `src/gui/desktop.py` with the project's `.venv` (create it with `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`). `desktop.py` started with another Python that lacks PyQt5 or PyMuPDF restarts itself with `.venv/bin/python`. Ctrl-C in the terminal quits it.
+
+Each script also takes a single book code (`pbu`, `precis`, `etudiant`, `enseignant`).
 
 Timings on an M2 Mac with 7 workers: OCR about 3 minutes for all four books (resumable: rerunning skips pages already done), book databases about 1 minute, PDFs about 2 minutes, unified database 3 seconds.
 
