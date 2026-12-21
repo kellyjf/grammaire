@@ -186,6 +186,18 @@ Decisions:
 
 Known parser limits (large model, 2026): attachment of prepositional groups (*donner un livre à sa sœur* gives *à sa sœur* as complement of *livre*), some verbs read as nouns (*il ment*), and locative complements of *rester/aller* read as arguments (shown as COI). A transformer model (`fr_dep_news_trf`) would be more accurate at a much higher cost.
 
+### 9.1 Questions to an LLM
+
+`src/ask.py` sends one request per question to the Claude API: the system prompt holds the instructions and the full
+list of notions (slug, name, tree), marked for prompt caching since it never changes; the user turn holds the sentence,
+a compact text form of the spaCy analysis (telling the model it may be wrong) and the question. The response is
+constrained by a JSON schema: `answer` (French Markdown, notions written `[[slug]]`) and `notions` (slug, reason), where
+slug is an enum of the database's slugs, so every reference the model returns can be resolved. The GUI replaces
+`[[slug]]` by a link to the notion, and lists for each cited notion the first section per book aligned with it
+(`same`, `defines` or `narrower`), linked to the reference view. The model never sees the books' text, which keeps the
+requests small and the copyrighted text local; the books are reached through the links. Earlier questions on the same
+sentence are sent back as conversation history. A server-side fallback model answers if the main model declines.
+
 ## 10. Limits and next steps
 
 - **OCR**: the fast French model; scanned books have no italics information, so their examples are not separated from passages. `tessdata_best` would improve both scanned books.
