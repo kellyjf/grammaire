@@ -166,7 +166,27 @@ A dependency-free web app, plus a PyQt5 desktop app with the same views. The web
 
 Decision: no framework and no build step, so the GUI runs anywhere Python runs; URLs (`#concept/71`, `#topic/664`) are shareable and stable as long as the database is not rebuilt.
 
-## 9. Limits and next steps
+## 9. Sentence analysis (`src/analyze.py`)
+
+A sentence typed in the GUI is parsed by spaCy (`fr_core_news_lg`, falling back to `_md` / `_sm`), which gives Universal Dependencies (UD) parts of speech, morphological features and dependency relations. `analyze.py` maps these to the notions of the four trees, so the diagram speaks the books' grammar rather than UD's:
+
+| From spaCy | To | Examples |
+|---|---|---|
+| part of speech + features | nature (`pos`) | DET + PronType=Art + Definite=Def → article défini; PRON + PronType=Rel → pronom relatif; AUX as `cop` → verbe attributif |
+| Mood, Tense, VerbForm, Voice, auxiliaries | verb categories (`verbcat`) | aux *avoir/être* (present) + participle → passé composé; `aux:pass` → voix passive; VerbForm=Part + *en* → gérondif |
+| dependency relation, head, preposition | function (`function`) | nsubj → sujet; obj → COD; iobj or `obl:arg` with *à/de* → COI (COS when the verb also has a COD); `obl` with *par* after a passive → complément d'agent; amod → épithète; nmod → complément du nom; acl:relcl → complément de l'antécédent; advcl → CC, typed by its conjunction (*parce que* → cause, *quand* → temps, *si* → condition…) |
+| subtrees | units (`unit`) | acl:relcl → subordonnée relative; ccomp + *que* → complétive conjonctive, + *si* → interrogative indirecte; advcl → circonstancielle (by conjunction) or participiale; noun + its dependents → groupe nominal; preposition + GN → groupe prépositionnel; the rest of a complex sentence → proposition principale |
+| the whole sentence | phrase types | final ? / ! and the verb's mood → déclarative, interrogative, exclamative, injonctive; *ne… pas* → négative; `aux:pass` → passive; number of conjugated verbs → simple / complexe |
+
+Decisions:
+- **Map to the existing notions, never invent labels.** Every label in the diagram is a concept of `grammar.db`, so a click leads to its definition, examples and book sections; a UD relation with no school-grammar equivalent (case, mark, fixed) is shown with a plain French gloss and no link.
+- **Every label carries its reason** (`why`: the UD tag, feature or rule that produced it), shown as a tooltip and in the word table, so a reader can tell a parser error from a mapping choice.
+- **Small corrections where the French models are known to be weak**: an imperative read as an indicative (a sentence-initial finite verb without subject), *si* elided as *s'*, a reflexive pronoun tagged `expl:comp`.
+- **Analysis is on demand and stateless**: nothing is stored; the web server loads spaCy lazily (one pipeline shared by its threads), so the rest of the GUI works without spaCy.
+
+Known parser limits (large model, 2026): attachment of prepositional groups (*donner un livre à sa sœur* gives *à sa sœur* as complement of *livre*), some verbs read as nouns (*il ment*), and locative complements of *rester/aller* read as arguments (shown as COI). A transformer model (`fr_dep_news_trf`) would be more accurate at a much higher cost.
+
+## 10. Limits and next steps
 
 - **OCR**: the fast French model; scanned books have no italics information, so their examples are not separated from passages. `tessdata_best` would improve both scanned books.
 - **Outline coverage**: the Étudiant's deepest levels (1.2.3) are only partly found, and a few spurious section labels remain in long chapters; the Précis has 16 sections located only to their page.

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Base grammaticale du français</title>
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <header>
@@ -12,6 +12,7 @@
   <nav>
     <button data-view="diagram" class="tab active">Hiérarchies</button>
     <button data-view="books" class="tab">Livres</button>
+    <button data-view="phrase" class="tab">Phrase</button>
   </nav>
   <div class="search">
     <input id="q" type="search" placeholder="Rechercher une notion, un titre, un passage…" autocomplete="off">
@@ -54,7 +55,23 @@
       <div class="placeholder">Choisissez une section dans l’arbre : son texte (OCR ou couche texte du PDF) ou la page du PDF s’affiche ici.</div>
     </div>
   </section>
+  <!-- Sentence analysis -->
+  <section id="view-phrase" class="view hidden">
+    <div class="pane left">
+      <div class="phrase-input">
+        <textarea id="p-text" rows="2" placeholder="Écrivez une phrase en français…">Le petit chat que Marie a adopté dort sur le canapé parce qu'il est fatigué.</textarea>
+        <div class="phrase-tools"><button id="p-go" class="primary">Analyser</button>
+          <span class="small muted">Exemples :</span> <span id="p-examples"></span></div>
+      </div>
+      <div id="p-sentence" class="phrase-sentence"></div>
+      <div id="p-diagram" class="phrase-diagram"></div>
+      <div id="p-details" class="phrase-details"></div>
+    </div>
+    <div class="pane right" id="phrase-panel">
+      <div class="placeholder">Analysez une phrase, puis cliquez sur un mot, une flèche (fonction) ou une accolade (groupe, proposition) pour voir la notion et les sections des livres qui en traitent.</div>
+    </div>
+  </section>
 </main>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

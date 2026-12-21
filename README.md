@@ -7,7 +7,7 @@ The pipeline:
 2. **One database per book** (`data/books/<book>.db`), with the book's own hierarchy: parts, chapters, sections, subsections, each with its PDF page and vertical position, its text split into typed passages, its examples, cross-references and index.
 3. **Enhanced PDFs** (`output/<book>.pdf`): searchable OCR text layer, bookmarks for the whole outline, and clickable cross-references ("➤ p. 141", "voir 3.6 p. 188", table of contents, index), plus a linked table of contents page for books that had none.
 4. **A unified grammar database** (`data/grammar.db`): four concept hierarchies (parts of speech, verb categories, syntactic units, syntactic functions) with definitions, examples and references; every book section aligned to the concepts it treats.
-5. **A GUI**, in the browser or as a PyQt5 desktop app: a clickable hierarchy diagram of the concepts, and a filterable tree of every book's sections showing their OCR text or the PDF page.
+5. **A GUI**, in the browser or as a PyQt5 desktop app: a clickable hierarchy diagram of the concepts, a filterable tree of every book's sections showing their OCR text or the PDF page, and a **sentence analyser** that diagrams a French sentence with spaCy and links every word, function, group and clause to its notion and from there to the book sections.
 
 The design and every decision behind it are in [`docs/DESIGN.md`](docs/DESIGN.md).
 
@@ -40,7 +40,14 @@ python3 -m pip install -r requirements.txt
 ```
 Tesseract itself (`brew install tesseract`), with the French model: put `fra.traineddata` in `tessdata/` (the scripts use that folder when it exists, or `$TESSDATA_DIR`). The `tessdata_fast` model was used; `tessdata_best` should give somewhat better OCR on the two scanned books.
 
-Python 3.9+, standard library only besides PyMuPDF, pytesseract and Pillow (the browser GUI uses `http.server`); the desktop GUI also needs PyQt5.
+Python 3.9+, standard library only besides PyMuPDF, pytesseract and Pillow (the browser GUI uses `http.server`); the desktop GUI also needs PyQt5, and the sentence analyser needs spaCy with its large French model:
+```bash
+python -m pip install spacy
+```
+```bash
+python -m spacy download fr_core_news_lg
+```
+Run the GUIs with the Python that has spaCy (here the project's `.venv`) for the Phrase tab to work; the other tabs work without it.
 
 ## Running
 ```bash
@@ -81,7 +88,9 @@ Unified database: 184 concepts in four trees, 1104 book sections, 54,797 passage
 * **Livres**: the four books' outlines as one tree, filterable by book, title text, concept (with its sub-concepts) and "linked to a concept". A section opens on its OCR text (typed passages, page breaks) or on the PDF page with the section highlighted, and can open the enhanced PDF at that page.
 * Global search over concepts, section titles and passages.
 
-The desktop app (`src/gui/desktop.py`) has the same three views (Hiérarchies, Livres, Recherche) and uses the same queries as the server. Besides, it can page through the whole book from any section (the page box), zoom the page image, and go back/forward between visited concepts and sections (⌘[ / ⌘]). "Ouvrir le PDF à cette page" opens the searchable PDF at the page in Skim (macOS), Evince or Okular when installed; otherwise in the default viewer, which on macOS (Preview) cannot be told a page.
+* **Phrase**: type a sentence; spaCy parses it and `src/analyze.py` maps the parse to the notions: arcs above the words carry the functions (sujet, COD, COI, épithète, CC cause…), labels under the words their nature (article défini, pronom relatif…) and verb form (indicatif, passé composé, voix passive…), brackets below the groups and clauses (groupe nominal, subordonnée relative, circonstancielle de cause, proposition principale…), and the sentence gets its type (déclarative, interrogative, négative, passive, simple/complexe). Everything is clickable and opens the notion with its definition, examples and book sections; a table lists each word with the reason for each label. Example: http://localhost:8765/#phrase/Je%20crois%20qu'il%20ment. The analysis is automatic: spaCy's parser makes mistakes (e.g. *ment* read as a noun, *à sa sœur* attached to *livre*), which the table's spaCy column helps to spot.
+
+The desktop app (`src/gui/desktop.py`) has the same views (Hiérarchies, Livres, Recherche, Phrase) and uses the same queries as the server. Besides, it can page through the whole book from any section (the page box), zoom the page image, and go back/forward between visited concepts and sections (⌘[ / ⌘]). "Ouvrir le PDF à cette page" opens the searchable PDF at the page in Skim (macOS), Evince or Okular when installed; otherwise in the default viewer, which on macOS (Preview) cannot be told a page.
 
 ## Status and known limits
 See the end of [`docs/DESIGN.md`](docs/DESIGN.md). In short: the concept alignments are proposed by term matching and not yet reviewed; rules are extracted drafts; the Précis's § paragraph references are not resolved; OCR used the fast French model.

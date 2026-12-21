@@ -2,3 +2,4 @@ pymupdf
 pytesseract
 pillow
 PyQt5          # desktop GUI only (src/gui/desktop.py)
+spacy          # sentence analysis only (src/analyze.py); then: python -m spacy download fr_core_news_lg

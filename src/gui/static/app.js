@@ -35,6 +35,7 @@ const S = { meta: null, concepts: [], byId: {}, children: {}, open: new Set(), t
   ["#f-source", "#f-concept", "#f-linked"].forEach(s => $(s).onchange = drawTree);
   let tm; $("#f-text").oninput = () => { clearTimeout(tm); tm = setTimeout(drawTree, 150); };
   setupSearch();
+  setupPhrase();
   drawDiagram();
   window.onhashchange = route; route();
 })();
@@ -43,10 +44,13 @@ function showView(v) {
   $$("nav .tab").forEach(b => b.classList.toggle("active", b.dataset.view === v));
   $("#view-diagram").classList.toggle("hidden", v !== "diagram");
   $("#view-books").classList.toggle("hidden", v !== "books");
+  $("#view-phrase").classList.toggle("hidden", v !== "phrase");
   if (v === "books" && !S.topics.length) loadTopics();
 }
 
 function route() {
+  const ph = location.hash.match(/^#phrase\/(.+)$/);
+  if (ph) { showView("phrase"); $("#p-text").value = decodeURIComponent(ph[1]); analyzeSentence(false); return; }
   const m = location.hash.match(/^#(concept|topic)\/(\d+)/);
   if (!m) return;
   if (m[1] === "concept") { showView("diagram"); selectConcept(+m[2], false); }
@@ -127,7 +131,7 @@ function locHtml(r) {
 
 function pill(x) { return `<span class="pill ${x.tree || ""}" data-cid="${x.id}">${esc(x.name)}</span>`; }
 
-function renderConcept(c) {
+function renderConcept(c, el = $("#concept-panel")) {
   const anc = []; let p = c.parent_id ? S.byId[c.parent_id] : null;
   while (p) { anc.unshift(p); p = p.parent_id ? S.byId[p.parent_id] : null; }
   const curated = c.definitions.filter(d => d.origin === "curated");
@@ -159,9 +163,11 @@ function renderConcept(c) {
   if (Object.keys(labels).length) h += `<h3>Termes</h3>${Object.entries(labels).map(([k, v]) => `<div class="labels"><b>${esc(k)}</b> : ${[...v].map(esc).join(" · ")}</div>`).join("")}`;
   if (c.rules.length) h += `<h3>Règles (extraites, à relire) — ${c.rules.length}</h3>${c.rules.slice(0, 40).map(r => `<div class="rule" data-topic="${r.topic_id}">
       <span class="rt">${esc(r.rule_type)}</span>${esc(r.statement)} <span class="src">${esc(r.source)}</span>${locHtml(r)}</div>`).join("")}`;
-  const el = $("#concept-panel");
   el.innerHTML = h; el.scrollTop = 0;
-  $$("[data-cid]", el).forEach(a => a.onclick = () => selectConcept(+a.dataset.cid));
+  const inPhrase = el.id === "phrase-panel";
+  if (inPhrase) el.insertAdjacentHTML("afterbegin", `<div class="small"><a class="cl" data-cid-diagram="${c.id}">voir dans le diagramme des notions ↗</a></div>`);
+  $$("[data-cid]", el).forEach(a => a.onclick = () => inPhrase ? phraseConcept(+a.dataset.cid) : selectConcept(+a.dataset.cid));
+  $$("[data-cid-diagram]", el).forEach(a => a.onclick = () => { showView("diagram"); selectConcept(+a.dataset.cidDiagram); });
   $$("[data-topic]", el).forEach(a => a.onclick = () => { if (a.dataset.topic && a.dataset.topic !== "null") { showView("books"); openTopic(+a.dataset.topic); } });
 }
 
@@ -321,4 +327,106 @@ function setupSearch() {
     }, 200);
   };
   document.addEventListener("click", e => { if (!e.target.closest(".search")) box.classList.add("hidden"); });
+}
+
+// ------------------------------------------------------------------ sentence analysis (spaCy, src/analyze.py)
+const PHRASE_EXAMPLES = ["Le petit chat que Marie a adopté dort sur le canapé parce qu'il est fatigué.", "Je me demande si elle viendra demain.",
+  "Les enfants ont été grondés par leur mère.", "Ne mange pas ces pommes vertes !", "Quand il pleut, nous restons à la maison et nous lisons des livres.",
+  "Pierre trouve ce film ennuyeux.", "Il faut que tu finisses ton travail avant le dîner."];
+
+function setupPhrase() {
+  $("#p-examples").innerHTML = PHRASE_EXAMPLES.map((e, i) => `<span class="ex-s" data-i="${i}" title="${esc(e)}">${i + 1}</span>`).join("");
+  $$("#p-examples .ex-s").forEach(x => x.onclick = () => { $("#p-text").value = PHRASE_EXAMPLES[+x.dataset.i]; analyzeSentence(); });
+  $("#p-go").onclick = () => analyzeSentence();
+  $("#p-text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); analyzeSentence(); } };
+}
+
+async function analyzeSentence(push = true) {
+  const text = $("#p-text").value.trim();
+  if (!text) return;
+  $("#p-diagram").innerHTML = `<p class="muted">Analyse…</p>`; $("#p-details").innerHTML = ""; $("#p-sentence").innerHTML = "";
+  if (push) history.replaceState(null, "", "#phrase/" + encodeURIComponent(text));
+  const a = await api("/api/analyze?q=" + encodeURIComponent(text));
+  if (a.error) { $("#p-diagram").innerHTML = `<div class="error">${esc(a.error)}</div>`; return; }
+  S.phrase = a; S.pSel = null;
+  drawPhrase();
+}
+
+function phraseConcept(id) { api("/api/concept/" + id).then(c => renderConcept(c, $("#phrase-panel"))); }
+
+const _ctx = document.createElement("canvas").getContext("2d");
+function textW(t, px) { _ctx.font = `${px}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`; return _ctx.measureText(t || "").width; }
+
+function drawPhrase() {
+  const a = S.phrase, toks = a.tokens;
+  $("#p-sentence").innerHTML = a.sentence.map(n => `<span class="pill ${n.tree}" data-cid="${n.id}" title="${esc(n.why)}">${esc(n.name)}</span>`).join("")
+    + `<span class="small muted"> · analyse automatique (${esc(a.model)}), à vérifier</span>`;
+  const vshort = t => t.verb.map(v => v.name.toLowerCase()).filter(n => n !== "indicatif" || t.verb.length === 1).slice(-2).join(" · ");
+  // columns
+  let x = 10; const cx = [], cw = [];
+  for (const t of toks) {
+    const w = Math.max(textW(t.text, 17), textW(t.pos_fr, 11), textW(vshort(t), 10), 18) + 18;
+    cx.push(x + w / 2); cw.push(w); x += w;
+  }
+  const width = x + 10;
+  // arcs and their levels (an arc sits above every arc it contains)
+  const arcs = toks.filter(t => t.head !== t.i && t.pos !== "PUNCT").map(t => ({ t, lo: Math.min(t.i, t.head), hi: Math.max(t.i, t.head) }));
+  arcs.sort((p, q) => (p.hi - p.lo) - (q.hi - q.lo));
+  for (const ar of arcs) ar.level = 1 + Math.max(0, ...arcs.filter(o => o !== ar && o.level && o.lo >= ar.lo && o.hi <= ar.hi).map(o => o.level));
+  const maxLevel = Math.max(1, ...arcs.map(a => a.level)), LH = 24, base = 18 + maxLevel * LH;
+  let svg = "";
+  for (const ar of arcs) {
+    const x1 = cx[ar.t.head], x2 = cx[ar.t.i], h = ar.level * LH, y = base - h, sg = Math.sign(x2 - x1);
+    const xs = x1 + sg * 6;
+    svg += `<path class="arc" d="M${xs},${base} L${xs},${y + 8} Q${xs},${y} ${xs + sg * 8},${y} L${x2 - sg * 8},${y} Q${x2},${y} ${x2},${y + 8} L${x2},${base - 2}"/>`;
+    svg += `<path d="M${x2 - 4},${base - 8} L${x2},${base - 1} L${x2 + 4},${base - 8}" fill="#9aa3b2"/>`;
+    const lw = textW(ar.t.label, 11) + 8, mx = (x1 + x2) / 2, n = ar.t.arc_notion;
+    svg += `<rect class="arcbg" x="${mx - lw / 2}" y="${y - 7}" width="${lw}" height="14" rx="3"/>
+      <text class="arcl ${n ? "" : "plain"}" x="${mx}" y="${y + 4}" text-anchor="middle" ${n ? `data-cid="${n.id}"` : ""}>
+      <title>${esc(n ? n.name + " — " + n.why : ar.t.dep)}</title>${esc(ar.t.label)}</text>`;
+  }
+  for (const t of toks) {
+    const n0 = t.nature[0];
+    svg += `<text class="tok ${S.pSel === t.i ? "sel" : ""}" x="${cx[t.i]}" y="${base + 22}" text-anchor="middle" data-ti="${t.i}"><title>${esc(t.lemma)} · ${esc(t.pos)} ${esc(t.morph)}</title>${esc(t.text)}</text>`;
+    if (t.pos_fr) svg += `<text class="posl" x="${cx[t.i]}" y="${base + 38}" text-anchor="middle" ${n0 ? `data-cid="${n0.id}"` : ""}><title>${esc(n0 ? n0.name : t.pos)}</title>${esc(t.pos_fr)}</text>`;
+    if (t.verb.length) svg += `<text class="vcat" x="${cx[t.i]}" y="${base + 51}" text-anchor="middle" data-cid="${t.verb[t.verb.length - 1].id}"><title>${esc(t.verb.map(v => v.name).join(", "))}</title>${esc(vshort(t))}</text>`;
+  }
+  // brackets: propositions, then groups, packed into rows
+  const rows = [];
+  const spans = [...a.spans].sort((p, q) => (p.layer === q.layer ? 0 : p.layer === "proposition" ? -1 : 1) || (q.end - q.start) - (p.end - p.start));
+  for (const sp of spans) {
+    let r = rows.findIndex(row => row.every(o => sp.end < o.start || sp.start > o.end));
+    if (r < 0) { rows.push([]); r = rows.length - 1; }
+    rows[r].push(sp); sp.row = r;
+  }
+  const by = base + 66;
+  for (const sp of spans) {
+    const x1 = cx[sp.start] - cw[sp.start] / 2 + 4, x2 = cx[sp.end] + cw[sp.end] / 2 - 4, y = by + sp.row * 30;
+    svg += `<path class="brk ${sp.layer}" d="M${x1},${y - 6} L${x1},${y} L${x2},${y} L${x2},${y - 6}"/>`;
+    for (let i = sp.start; i < sp.end; i++)          // a gap where the span is interrupted (principale around a subordinate)
+      if (sp.tokens && !sp.tokens.includes(i) && toks[i].pos !== "PUNCT") svg += `<line x1="${cx[i] - cw[i] / 2}" y1="${y}" x2="${cx[i] + cw[i] / 2}" y2="${y}" stroke="#fff" stroke-width="3"/>`;
+    const name = sp.notion.name.replace(/^Subordonnée /, "sub. ").replace(/^Proposition /, "prop. ");
+    svg += `<text class="brkl" x="${(x1 + x2) / 2}" y="${y + 13}" text-anchor="middle" data-cid="${sp.notion.id}"><title>${esc(sp.notion.name)} : « ${esc(sp.text)} » — ${esc(sp.notion.why)}</title>${esc(name)}</text>`;
+  }
+  const height = by + rows.length * 30 + 10;
+  $("#p-diagram").innerHTML = `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">${svg}</svg>`;
+  // the table of words
+  const pills = lst => lst.map(n => `<span class="pill ${n.tree}" data-cid="${n.id}" title="${esc(n.why)}">${esc(n.name)}</span>`).join("");
+  let h = `<table><tr><th>Mot</th><th>Nature</th><th>Verbe</th><th>Fonction</th><th class="why">spaCy</th></tr>`;
+  for (const t of toks) {
+    if (t.pos === "PUNCT") continue;
+    h += `<tr data-ti="${t.i}" class="${S.pSel === t.i ? "sel" : ""}"><td><b>${esc(t.text)}</b> <span class="why">${esc(t.lemma !== t.text.toLowerCase() ? t.lemma : "")}</span></td>
+      <td>${pills(t.nature)}</td><td>${pills(t.verb)}</td><td>${pills(t.function)}${t.function.length ? "" : `<span class="why">${esc(t.label)}</span>`}</td>
+      <td class="why">${esc(t.pos)} · ${esc(t.dep)} → ${esc(toks[t.head].text)}</td></tr>`;
+  }
+  h += `</table>`;
+  if (a.spans.length) h += `<h3>Groupes et propositions</h3>` + a.spans.map(sp => `<div class="small"><span class="pill ${sp.notion.tree}" data-cid="${sp.notion.id}">${esc(sp.notion.name)}</span> « ${esc(sp.text)} » <span class="why">${esc(sp.notion.why)}</span></div>`).join("");
+  $("#p-details").innerHTML = h;
+  const root = $("#view-phrase .pane.left");
+  $$("[data-cid]", root).forEach(e => e.onclick = ev => { ev.stopPropagation(); phraseConcept(+e.dataset.cid); });
+  $$("#p-diagram .tok, #p-details tr[data-ti]", root).forEach(e => e.onclick = () => {
+    const t = toks[+e.dataset.ti]; S.pSel = t.i; drawPhrase();
+    const n = t.function[0] || t.nature[0]; if (n) phraseConcept(n.id);
+    $(`#p-details tr[data-ti="${t.i}"]`)?.scrollIntoView({ block: "nearest" });
+  });
 }

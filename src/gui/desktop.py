@@ -9,6 +9,9 @@ Usage: python3 src/gui/desktop.py [--db data/grammar.db]
     and "linked to a concept"; a section shows its OCR text, or the PDF page (section highlighted), with free
     navigation through the whole book, zoom, and a button that opens the searchable PDF of output/.
   * Recherche: concepts, section titles and passages (full-text index).
+  * Phrase: a sentence analysed with spaCy (src/analyze.py) and drawn as a diagram: arcs for the functions,
+    natures and verb forms under the words, brackets for groups and clauses; everything links to its notion,
+    and from there to the book sections (needs spaCy and fr_core_news_lg, e.g. in the project's .venv).
 
 The queries are those of server.py (imported), so the two interfaces always show the same data.
 """
@@ -20,7 +23,7 @@ C = Q.C
 from PyQt5.QtCore import Qt, QRectF, QPointF, QUrl, QTimer
 from PyQt5.QtGui import (QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap, QDesktopServices,
                          QKeySequence)
-from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QTabWidget, QSplitter, QVBoxLayout, QHBoxLayout,
+from PyQt5.QtWidgets import (QApplication, QPlainTextEdit, QGraphicsItem, QMainWindow, QWidget, QTabWidget, QSplitter, QVBoxLayout, QHBoxLayout,
                              QGraphicsView, QGraphicsScene, QGraphicsRectItem, QGraphicsSimpleTextItem,
                              QGraphicsPathItem, QTextBrowser, QTreeWidget, QTreeWidgetItem, QLineEdit, QComboBox,
                              QCheckBox, QPushButton, QLabel, QScrollArea, QSpinBox, QListWidget, QListWidgetItem,
@@ -223,6 +226,21 @@ class Diagram(QGraphicsView):
             self.ensureVisible(it, 60, 60)
 
 
+class ClickText(QGraphicsSimpleTextItem):
+    """A text of the sentence diagram that follows an application link (pconcept:N, ptoken:N) when clicked."""
+
+    def __init__(self, text, link, app):
+        super().__init__(text)
+        self.link, self.app = link, app
+        if link:
+            self.setCursor(Qt.PointingHandCursor)
+
+    def mousePressEvent(self, ev):
+        if self.link:          # the scene is redrawn by the click: leave the event first
+            QTimer.singleShot(0, lambda: self.app.follow(QUrl(self.link)))
+        ev.accept()
+
+
 # ------------------------------------------------------------------ main window
 class Browser(QTextBrowser):
     """A QTextBrowser whose links (concept:N, topic:N, page:P:H) are handled by the application."""
@@ -264,6 +282,7 @@ class App(QMainWindow):
         self.tabs.addTab(self.build_diagram_tab(), "Hiérarchies")
         self.tabs.addTab(self.build_books_tab(), "Livres")
         self.tabs.addTab(self.build_search_tab(), "Recherche")
+        self.tabs.addTab(self.build_phrase_tab(), "Phrase")
         self.setCentralWidget(self.tabs)
 
         cnt = self.meta["counts"]
@@ -696,10 +715,190 @@ class App(QMainWindow):
         kind, _, val = s.partition(":")
         if kind == "concept":
             self.select_concept(int(val))
+        elif kind == "pconcept":
+            self.phrase_concept(int(val))
+        elif kind == "ptoken":
+            self.phrase_token(int(val))
         elif kind == "topic" and val not in ("None", ""):
             self.open_topic(int(val))
         elif kind == "page":
             self.ttabs.setCurrentIndex(1); self.show_page(int(val))
+
+    # -------------------------------------------------------------- tab 4: sentence analysis
+    EXAMPLES = ["Le petit chat que Marie a adopté dort sur le canapé parce qu'il est fatigué.", "Je me demande si elle viendra demain.",
+                "Les enfants ont été grondés par leur mère.", "Ne mange pas ces pommes vertes !",
+                "Quand il pleut, nous restons à la maison et nous lisons des livres.", "Pierre trouve ce film ennuyeux.",
+                "Il faut que tu finisses ton travail avant le dîner."]
+
+    def build_phrase_tab(self):
+        split = QSplitter()
+        left = QWidget(); ll = QVBoxLayout(left); ll.setContentsMargins(6, 6, 6, 6)
+        self.p_text = QPlainTextEdit(self.EXAMPLES[0]); self.p_text.setMaximumHeight(64)
+        f = self.p_text.font(); f.setPointSize(15); self.p_text.setFont(f)
+        ll.addWidget(self.p_text)
+        row = QHBoxLayout()
+        go = QPushButton("Analyser"); go.setDefault(True); go.clicked.connect(self.analyze_sentence); row.addWidget(go)
+        QShortcut(QKeySequence("Ctrl+Return"), self.p_text, self.analyze_sentence)
+        row.addWidget(QLabel("Exemples :"))
+        for i, e in enumerate(self.EXAMPLES):
+            b = QToolButton(text=str(i + 1)); b.setToolTip(e)
+            b.clicked.connect(lambda _, e=e: (self.p_text.setPlainText(e), self.analyze_sentence()))
+            row.addWidget(b)
+        row.addStretch()
+        ll.addLayout(row)
+        self.p_sentence = Browser(self); self.p_sentence.setMaximumHeight(34)
+        self.p_sentence.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        ll.addWidget(self.p_sentence)
+        vsplit = QSplitter(Qt.Vertical)
+        self.p_view = QGraphicsView(QGraphicsScene(self))
+        self.p_view.setRenderHint(QPainter.Antialiasing); self.p_view.setRenderHint(QPainter.TextAntialiasing)
+        self.p_view.setBackgroundBrush(QBrush(QColor("#f7f6f2")))
+        self.p_view.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.p_table = Browser(self)
+        vsplit.addWidget(self.p_view); vsplit.addWidget(self.p_table); vsplit.setSizes([360, 360])
+        ll.addWidget(vsplit, 1)
+        self.p_panel = Browser(self)
+        self.p_panel.setHtml("<p class='muted'>Analysez une phrase, puis cliquez sur un mot, une fonction (au-dessus des flèches) "
+                             "ou un groupe (sous les mots) pour voir la notion et les sections des livres qui en traitent.</p>")
+        split.addWidget(left); split.addWidget(self.p_panel); split.setSizes([900, 480])
+        self.phrase, self.p_sel = None, None
+        return split
+
+    def analyze_sentence(self):
+        text = self.p_text.toPlainText().strip()
+        if not text:
+            return
+        self.tabs.setCurrentIndex(3)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            import analyze as A
+            if not hasattr(self, "_cidx"):
+                self._cidx = A.concept_index(Q.DB_PATH)
+            self.phrase = A.analyze(text, self._cidx)
+            self.p_sel = None
+        except Exception as e:      # spaCy or the model missing
+            self.phrase = None
+            self.p_view.scene().clear()
+            self.p_sentence.setHtml("")
+            self.p_table.setHtml(f"<p style='color:#b42318'>{esc(e)}</p><p class='muted'>Python : {esc(sys.executable)}<br>"
+                                 "pip install spacy &amp;&amp; python -m spacy download fr_core_news_lg</p>")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.draw_phrase()
+
+    def phrase_concept(self, cid):
+        self.p_panel.setHtml(f"<p><a href='concept:{cid}'>voir dans le diagramme des notions ↗</a></p>" + self.concept_html(Q.api_concept({}, cid)))
+
+    def phrase_token(self, i):
+        self.p_sel = i
+        self.draw_phrase()
+        t = self.phrase["tokens"][i]
+        n = (t["function"] or t["nature"] or [None])[0]
+        if n:
+            self.phrase_concept(n["id"])
+
+    def draw_phrase(self):
+        a = self.phrase
+        toks = a["tokens"]
+        col = lambda tree: TREE_COLORS.get(tree, ("#667085",))[0]
+        self.p_sentence.setHtml(" ".join(f"<a href='pconcept:{n['id']}' style='color:{col(n['tree'])}' title='{esc(n['why'])}'>{esc(n['name'])}</a> ·"
+                                         for n in a["sentence"]) + f" <span class='muted'>analyse automatique ({esc(a['model'])}), à vérifier</span>")
+        sc = self.p_view.scene(); sc.clear()
+        f_tok, f_small, f_tiny = QFont(), QFont(), QFont()
+        f_tok.setPointSize(16); f_small.setPointSize(10); f_tiny.setPointSize(9)
+        fm_tok, fm_small, fm_tiny = QFontMetrics(f_tok), QFontMetrics(f_small), QFontMetrics(f_tiny)
+        vshort = lambda t: " · ".join([v["name"].lower() for v in t["verb"] if v["slug"] != "indicatif" or len(t["verb"]) == 1][-2:])
+        cx, cw, x = [], [], 10
+        for t in toks:
+            w = max(fm_tok.horizontalAdvance(t["text"]), fm_small.horizontalAdvance(t["pos_fr"]), fm_tiny.horizontalAdvance(vshort(t)), 18) + 20
+            cx.append(x + w / 2); cw.append(w); x += w
+        arcs = [dict(t=t, lo=min(t["i"], t["head"]), hi=max(t["i"], t["head"])) for t in toks if t["head"] != t["i"] and t["pos"] != "PUNCT"]
+        arcs.sort(key=lambda r: r["hi"] - r["lo"])
+        for r in arcs:
+            r["level"] = 1 + max([o["level"] for o in arcs if o is not r and "level" in o and o["lo"] >= r["lo"] and o["hi"] <= r["hi"]] or [0])
+        LH = 26
+        base = 20 + max([r["level"] for r in arcs] or [1]) * LH
+
+        def text_item(s, font, color, x, y, link=None, tip=None, bold=False):
+            it = ClickText(s, link, self)
+            if bold:
+                font = QFont(font); font.setBold(True)
+            it.setFont(font); it.setBrush(QBrush(QColor(color)))
+            br = it.boundingRect()
+            it.setPos(x - br.width() / 2, y - br.height() / 2)
+            if tip:
+                it.setToolTip(tip)
+            sc.addItem(it)
+            return it
+
+        pen = QPen(QColor("#9aa3b2"), 1.2)
+        for r in arcs:
+            t = r["t"]
+            x1, x2 = cx[t["head"]], cx[t["i"]]
+            sg = 1 if x2 > x1 else -1
+            xs, y = x1 + sg * 6, base - r["level"] * LH
+            path = QPainterPath(QPointF(xs, base)); path.lineTo(xs, y + 8); path.quadTo(xs, y, xs + sg * 8, y)
+            path.lineTo(x2 - sg * 8, y); path.quadTo(x2, y, x2, y + 8); path.lineTo(x2, base - 2)
+            pi = QGraphicsPathItem(path); pi.setPen(pen); sc.addItem(pi)
+            head = QPainterPath(QPointF(x2 - 4, base - 8)); head.lineTo(x2, base - 1); head.lineTo(x2 + 4, base - 8); head.closeSubpath()
+            hi = QGraphicsPathItem(head); hi.setBrush(QBrush(QColor("#9aa3b2"))); hi.setPen(QPen(Qt.NoPen)); sc.addItem(hi)
+            n = t["arc_notion"]
+            lw = fm_small.horizontalAdvance(t["label"]) + 8
+            bg = QGraphicsRectItem((x1 + x2) / 2 - lw / 2, y - 8, lw, 16); bg.setBrush(QBrush(QColor("#f7f6f2"))); bg.setPen(QPen(Qt.NoPen)); sc.addItem(bg)
+            text_item(t["label"], f_small, col("function") if n else "#667085", (x1 + x2) / 2, y,
+                      f"pconcept:{n['id']}" if n else None, f"{n['name']} — {n['why']}" if n else t["dep"])
+        for t in toks:
+            i = t["i"]
+            text_item(t["text"], f_tok, "#2f5aa8" if self.p_sel == i else "#1f2328", cx[i], base + 20, f"ptoken:{i}",
+                      f"{t['lemma']} · {t['pos']} {t['morph']}", bold=self.p_sel == i)
+            if t["pos_fr"]:
+                n0 = (t["nature"] or [None])[0]
+                text_item(t["pos_fr"], f_small, col("pos"), cx[i], base + 40, f"pconcept:{n0['id']}" if n0 else None, n0["name"] if n0 else t["pos"])
+            if t["verb"]:
+                text_item(vshort(t), f_tiny, col("verbcat"), cx[i], base + 54, f"pconcept:{t['verb'][-1]['id']}", ", ".join(v["name"] for v in t["verb"]))
+        spans = sorted(a["spans"], key=lambda sp: (0 if sp["layer"] == "proposition" else 1, -(sp["end"] - sp["start"])))
+        rows = []
+        for sp in spans:
+            r = next((k for k, row in enumerate(rows) if all(sp["end"] < o["start"] or sp["start"] > o["end"] for o in row)), None)
+            if r is None:
+                rows.append([]); r = len(rows) - 1
+            rows[r].append(sp); sp["row"] = r
+        by = base + 72
+        for sp in spans:
+            x1, x2 = cx[sp["start"]] - cw[sp["start"]] / 2 + 4, cx[sp["end"]] + cw[sp["end"]] / 2 - 4
+            y = by + sp["row"] * 32
+            color = QColor(col("unit") if sp["layer"] == "proposition" else "#8fbfae")
+            path = QPainterPath(QPointF(x1, y - 6)); path.lineTo(x1, y)
+            # interrupted where the span skips words (the main clause around a subordinate one)
+            xcur = x1
+            for k in range(sp["start"], sp["end"] + 1):
+                if k not in sp.get("tokens", range(sp["start"], sp["end"] + 1)) and toks[k]["pos"] != "PUNCT":
+                    path.lineTo(cx[k] - cw[k] / 2, y); path.moveTo(cx[k] + cw[k] / 2, y)
+            path.lineTo(x2, y); path.lineTo(x2, y - 6)
+            pi = QGraphicsPathItem(path); pi.setPen(QPen(color, 1.5)); sc.addItem(pi)
+            name = sp["notion"]["name"].replace("Subordonnée ", "sub. ", 1).replace("Proposition ", "prop. ", 1)
+            text_item(name, f_small, col("unit"), (x1 + x2) / 2, y + 12, f"pconcept:{sp['notion']['id']}",
+                      f"{sp['notion']['name']} : « {sp['text']} » — {sp['notion']['why']}")
+        sc.setSceneRect(sc.itemsBoundingRect().adjusted(-10, -10, 20, 20))
+        # table of words
+        pills = lambda lst: ", ".join(f"<a href='pconcept:{n['id']}' style='color:{col(n['tree'])}' title='{esc(n['why'])}'>{esc(n['name'])}</a>" for n in lst)
+        h = ("<table cellspacing='0' cellpadding='3' width='100%'><tr><th align='left'>Mot</th><th align='left'>Nature</th>"
+             "<th align='left'>Verbe</th><th align='left'>Fonction</th><th align='left' class='loc'>spaCy</th></tr>")
+        for t in toks:
+            if t["pos"] == "PUNCT":
+                continue
+            bg = " bgcolor='#e8eefb'" if self.p_sel == t["i"] else ""
+            h += (f"<tr{bg}><td><a href='ptoken:{t['i']}'><b>{esc(t['text'])}</b></a> <span class='loc'>{esc(t['lemma'] if t['lemma'] != t['text'].lower() else '')}</span></td>"
+                  f"<td>{pills(t['nature'])}</td><td>{pills(t['verb'])}</td><td>{pills(t['function']) or ('<span class=loc>' + esc(t['label']) + '</span>')}</td>"
+                  f"<td class='loc'>{esc(t['pos'])} · {esc(t['dep'])} → {esc(toks[t['head']]['text'])}</td></tr>")
+        h += "</table>"
+        if a["spans"]:
+            h += "<h3>Groupes et propositions</h3>" + "".join(
+                f"<div><a href='pconcept:{sp['notion']['id']}' style='color:{col('unit')}'>{esc(sp['notion']['name'])}</a> « {esc(sp['text'])} » "
+                f"<span class='loc'>{esc(sp['notion']['why'])}</span></div>" for sp in a["spans"])
+        self.p_table.setHtml(h)
+
 
     def record(self, entry):
         if self.hpos >= 0 and self.history[self.hpos] == entry:
@@ -724,6 +923,7 @@ def main():
     ap.add_argument("--db", default=C.UNIFIED_DB)
     ap.add_argument("--concept", type=int, help="open this concept id at start")
     ap.add_argument("--topic", type=int, help="open this section id at start")
+    ap.add_argument("--phrase", help="analyse this sentence at start")
     ap.add_argument("--screenshot", help=argparse.SUPPRESS)        # render the window to a PNG and quit (testing)
     a = ap.parse_args()
     Q.DB_PATH = os.path.abspath(a.db)
@@ -739,6 +939,8 @@ def main():
         w.select_concept(a.concept)
     if a.topic:
         w.open_topic(a.topic)
+    if a.phrase:
+        w.tabs.setCurrentIndex(3); w.p_text.setPlainText(a.phrase); w.analyze_sentence()
     if a.screenshot:
         def shot():
             w.grab().save(a.screenshot); app.quit()

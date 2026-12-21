@@ -155,6 +155,28 @@ def api_search(q):
     return out
 
 
+_analyze_lock = threading.Lock()
+_concept_index = None
+
+
+def api_analyze(q):
+    """Sentence analysis with spaCy (src/analyze.py), every part linked to a notion of the database."""
+    global _concept_index
+    text = q.get("q", [""])[0].strip()[:600]
+    if not text:
+        return dict(error="phrase vide")
+    try:
+        import analyze as A
+    except ImportError as e:
+        return dict(error=f"spaCy n’est pas installé pour ce Python ({sys.executable}) : pip install spacy && python -m spacy download fr_core_news_lg")
+    with _analyze_lock:                          # one spaCy pipeline, shared by the server threads
+        try:
+            _concept_index = _concept_index or A.concept_index(DB_PATH)
+            return A.analyze(text, _concept_index)
+        except (ImportError, RuntimeError) as e:
+            return dict(error=str(e))
+
+
 # ------------------------------------------------------------------ page images and PDFs
 _docs = {}
 
@@ -218,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             m = re.fullmatch(r"/api/(\w+)(?:/(\d+))?", path)
             if m:
-                fn = {"meta": api_meta, "concepts": api_concepts, "concept": api_concept, "topics": api_topics, "topic": api_topic, "search": api_search}.get(m.group(1))
+                fn = {"meta": api_meta, "concepts": api_concepts, "concept": api_concept, "topics": api_topics, "topic": api_topic, "search": api_search, "analyze": api_analyze}.get(m.group(1))
                 if not fn:
                     return self.send(404, b"{}")
                 res = fn(q, int(m.group(2))) if m.group(2) else fn(q)

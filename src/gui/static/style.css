@@ -109,3 +109,34 @@ table.refs tr:hover { background: var(--accent-soft); cursor: pointer; }
 .pdfnav button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 5px; padding: 2px 10px; cursor: pointer; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
+
+/* sentence analysis */
+.phrase-input { padding: 12px 14px 6px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.phrase-input textarea { width: 100%; font: 16px/1.4 inherit; font-family: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+.phrase-tools { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.phrase-tools .ex-s { font-size: 12px; color: var(--accent); cursor: pointer; border-bottom: 1px dotted var(--accent); margin-right: 6px; }
+button.primary { background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 6px; padding: 5px 14px; font: inherit; cursor: pointer; }
+.phrase-sentence { padding: 8px 14px 0; }
+.phrase-diagram { padding: 6px 14px; overflow-x: auto; }
+.phrase-diagram svg text { font-family: inherit; }
+.phrase-diagram .tok { font-size: 17px; cursor: pointer; fill: var(--ink); }
+.phrase-diagram .tok:hover, .phrase-diagram .tok.sel { fill: var(--accent); font-weight: 600; }
+.phrase-diagram .posl { font-size: 11px; fill: var(--pos); cursor: pointer; }
+.phrase-diagram .arc { fill: none; stroke: #9aa3b2; stroke-width: 1.2; }
+.phrase-diagram .arcl { font-size: 11px; fill: var(--function); cursor: pointer; }
+.phrase-diagram .arcl.plain { fill: var(--muted); cursor: default; }
+.phrase-diagram .arcbg { fill: var(--bg); }
+.phrase-diagram .brk { fill: none; stroke-width: 1.4; }
+.phrase-diagram .brk.proposition { stroke: var(--unit); } .phrase-diagram .brk.groupe { stroke: #8fbfae; }
+.phrase-diagram .brkl { font-size: 11px; cursor: pointer; fill: var(--unit); }
+.phrase-diagram .vcat { font-size: 10px; fill: var(--verbcat); cursor: pointer; }
+.phrase-details { padding: 4px 14px 20px; }
+.phrase-details table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.phrase-details td, .phrase-details th { border-bottom: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
+.phrase-details th { color: var(--muted); font-weight: 500; font-size: 12px; }
+.phrase-details tr.sel { background: var(--accent-soft); }
+.why { color: var(--muted); font-size: 11px; }
+.error { color: #b42318; padding: 10px 14px; }
+#view-phrase .pane.left { flex: 1.7; overflow: auto; display: block; }
+.search { min-width: 200px; }
+.stats { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
