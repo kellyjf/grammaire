@@ -1,5 +1,10 @@
 """Desktop interface (PyQt5) to the unified grammar database: the same views as the browser GUI.
 
+The main window is the grammar reference (the books: outline, text, PDF pages). Hiérarchies, Phrase and Recherche
+are dockable windows around it: each can be docked on any side, stacked as tabs, or detached as a separate window
+(double-click its title bar), and the Fenêtres menu shows them again. Sections clicked in them open in the
+reference; notions clicked in the reference open in Hiérarchies. The layout is kept between sessions.
+
 Usage: python3 src/gui/desktop.py [--db data/grammar.db]
 
   * Hiérarchies: a clickable, collapsible diagram of the concept trees (parts of speech, verb categories,
@@ -20,10 +25,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import server as Q            # data access shared with the browser GUI
 C = Q.C
 
-from PyQt5.QtCore import Qt, QRectF, QPointF, QUrl, QTimer
+from PyQt5.QtCore import Qt, QRectF, QPointF, QUrl, QTimer, QSettings
 from PyQt5.QtGui import (QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap, QDesktopServices,
                          QKeySequence)
-from PyQt5.QtWidgets import (QApplication, QPlainTextEdit, QGraphicsItem, QMainWindow, QWidget, QTabWidget, QSplitter, QVBoxLayout, QHBoxLayout,
+from PyQt5.QtWidgets import (QApplication, QPlainTextEdit, QGraphicsItem, QDockWidget, QAction, QMainWindow, QWidget, QTabWidget, QSplitter, QVBoxLayout, QHBoxLayout,
                              QGraphicsView, QGraphicsScene, QGraphicsRectItem, QGraphicsSimpleTextItem,
                              QGraphicsPathItem, QTextBrowser, QTreeWidget, QTreeWidgetItem, QLineEdit, QComboBox,
                              QCheckBox, QPushButton, QLabel, QScrollArea, QSpinBox, QListWidget, QListWidgetItem,
@@ -64,8 +69,10 @@ def loc(r):
 _docs = {}
 
 
-def render_page(code, pdf_page, half, hl=None, zoom=1.0):
-    """QPixmap of one book page (half of a spread when half is L/R), with the band hl=(y0, y1) highlighted."""
+def render_page(code, pdf_page, half, hl=None, zoom=1.0, fit=None, mode="page"):
+    """QPixmap of one book page (half of a spread when half is L/R), with the band hl=(y0, y1) highlighted.
+    fit=(width, height) of the space available, in screen points: the page is scaled to fit it whole (mode 'page')
+    or to its width (mode 'width'), then by zoom."""
     import pymupdf
     if code not in _docs:
         path = C.output_pdf(code) if os.path.exists(C.output_pdf(code)) else C.book_pdf(code)
@@ -78,7 +85,10 @@ def render_page(code, pdf_page, half, hl=None, zoom=1.0):
     elif half == "R":
         clip = pymupdf.Rect(W / 2, 0, W, H)
     dpr = QApplication.instance().devicePixelRatio() if QApplication.instance() else 1
-    scale = 1.6 * zoom * dpr
+    base = 1.6
+    if fit and fit[0] > 50 and fit[1] > 50:
+        base = fit[0] / clip.width if mode == "width" else min(fit[0] / clip.width, fit[1] / clip.height)
+    scale = base * zoom * dpr
     pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip)   # clip in displayed (rotated) space
     img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
     if hl:
@@ -226,6 +236,20 @@ class Diagram(QGraphicsView):
             self.ensureVisible(it, 60, 60)
 
 
+class FitScroll(QScrollArea):
+    """The PDF page area: re-renders the page to the new size after a resize (debounced)."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self._t = QTimer(singleShot=True, interval=120, timeout=app.rerender)
+        self.setStyleSheet("QScrollArea { background: #e9e7e1; }")
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._t.start()
+
+
 class ClickText(QGraphicsSimpleTextItem):
     """A text of the sentence diagram that follows an application link (pconcept:N, ptoken:N) when clicked."""
 
@@ -257,7 +281,7 @@ class App(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Base grammaticale du français")
-        self.resize(1400, 900)
+        self.resize(1700, 1000)
         self.meta = Q.api_meta({})
         self.concepts = Q.api_concepts({})
         self.concept_by_id = {c["id"]: c for c in self.concepts}
@@ -278,12 +302,30 @@ class App(QMainWindow):
         self.free = None          # (pdf_page, half) when browsing the book outside the current section
         self.zoom = 1.0
 
-        self.tabs = QTabWidget()
-        self.tabs.addTab(self.build_diagram_tab(), "Hiérarchies")
-        self.tabs.addTab(self.build_books_tab(), "Livres")
-        self.tabs.addTab(self.build_search_tab(), "Recherche")
-        self.tabs.addTab(self.build_phrase_tab(), "Phrase")
-        self.setCentralWidget(self.tabs)
+        self.fit_mode = "page"
+        self.setCentralWidget(self.build_books_tab())
+        self.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
+        self.setTabPosition(Qt.AllDockWidgetAreas, QTabWidget.North)
+        self.d_hier = self.make_dock("Hiérarchies", "hierarchies", self.build_diagram_tab(), Qt.LeftDockWidgetArea)
+        self.d_phrase = self.make_dock("Phrase", "phrase", self.build_phrase_tab(), Qt.LeftDockWidgetArea)
+        self.d_search = self.make_dock("Recherche", "search", self.build_search_tab(), Qt.LeftDockWidgetArea)
+        self.tabifyDockWidget(self.d_hier, self.d_phrase)
+        self.tabifyDockWidget(self.d_phrase, self.d_search)
+        self.resizeDocks([self.d_hier], [820], Qt.Horizontal)
+        self.d_hier.raise_()
+        menu = self.menuBar().addMenu("Fenêtres")
+        for d, key in ((self.d_hier, "Ctrl+1"), (self.d_phrase, "Ctrl+2"), (self.d_search, "Ctrl+3")):
+            act = d.toggleViewAction(); act.setShortcut(QKeySequence(key)); menu.addAction(act)
+        menu.addSeparator()
+        for label, fn in (("Détacher toutes les fenêtres", lambda: self.float_all(True)),
+                          ("Rattacher toutes les fenêtres", lambda: self.float_all(False)),
+                          ("Disposition par défaut", self.default_layout)):
+            act = QAction(label, self); act.triggered.connect(fn); menu.addAction(act)
+        self.settings = QSettings("french-grammar-db", "desktop")
+        self._default_state = self.saveState()
+        if self.settings.value("geometry"):
+            self.restoreGeometry(self.settings.value("geometry"))
+            self.restoreState(self.settings.value("state"))
 
         cnt = self.meta["counts"]
         sb = QStatusBar(); self.setStatusBar(sb)
@@ -293,13 +335,43 @@ class App(QMainWindow):
         QShortcut(QKeySequence("Ctrl+["), self, self.go_back)
         QShortcut(QKeySequence.Forward, self, self.go_forward)
         QShortcut(QKeySequence("Ctrl+]"), self, self.go_forward)
-        QShortcut(QKeySequence.Find, self, lambda: (self.tabs.setCurrentIndex(2), self.q.setFocus(), self.q.selectAll()))
+        QShortcut(QKeySequence.Find, self, lambda: (self.show_dock(self.d_search), self.q.setFocus(), self.q.selectAll()))
 
         for c in self.concepts:
             if c["depth"] <= 1:
                 self.diagram.open.add(c["id"])
         self.diagram.draw()
         self.draw_tree()
+
+    # -------------------------------------------------------------- windows
+    def make_dock(self, title, name, widget, area):
+        d = QDockWidget(title, self)
+        d.setObjectName(name)                     # needed to save and restore the layout
+        d.setWidget(widget)
+        d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetClosable)
+        d.topLevelChanged.connect(lambda floating, d=d: floating and d.resize(max(d.width(), 1000), max(d.height(), 700)))
+        self.addDockWidget(area, d)
+        return d
+
+    def show_dock(self, d):
+        d.show(); d.raise_()
+        if d.isFloating():
+            d.activateWindow()
+
+    def float_all(self, on):
+        for i, d in enumerate((self.d_hier, self.d_phrase, self.d_search)):
+            d.show(); d.setFloating(on)
+            if on:
+                g = self.geometry()
+                d.setGeometry(g.x() + 40 * (i + 1), g.y() + 40 * (i + 1), 1100, 760)
+
+    def default_layout(self):
+        self.restoreState(self._default_state)
+
+    def closeEvent(self, ev):
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.settings.setValue("state", self.saveState())
+        super().closeEvent(ev)
 
     # -------------------------------------------------------------- tab 1: diagram + concept panel
     def build_diagram_tab(self):
@@ -354,7 +426,7 @@ class App(QMainWindow):
             d.open.add(cid)
         d.sel = cid
         QTimer.singleShot(0, lambda: (d.draw(), d.reveal(cid)))
-        self.tabs.setCurrentIndex(0)
+        self.show_dock(self.d_hier)
         self.concept_view.setHtml(self.concept_html(Q.api_concept({}, cid)))
         if record:
             self.record(("concept", cid))
@@ -447,6 +519,11 @@ class App(QMainWindow):
         self.tree.itemClicked.connect(lambda it, col: it.data(0, Qt.UserRole) and self.open_topic(it.data(0, Qt.UserRole)))
         self.tree.itemActivated.connect(lambda it, col: it.data(0, Qt.UserRole) and self.open_topic(it.data(0, Qt.UserRole)))
         ll.addWidget(self.tree)
+        legend = QLabel(" ".join(f"<span style='color:{TREE_COLORS[k][0]}'>■ {n}</span>" for k, n in (
+            ("pos", "nature"), ("verbcat", "verbe"), ("unit", "unités"), ("function", "fonction"))) + " <span style='color:#1f2328'>■ sans notion</span>")
+        legend.setToolTip("Couleur d'une section : l'arbre de la première notion qu'elle traite (hors mentions de l'index).\n"
+                          "Fond jaune : titre qui correspond au filtre.")
+        ll.addWidget(legend)
         self._filter_timer = QTimer(singleShot=True, interval=250, timeout=self.draw_tree)
         self.f_text.textChanged.connect(lambda: self._filter_timer.start())
         for wdg in (self.f_source, self.f_concept):
@@ -469,16 +546,21 @@ class App(QMainWindow):
         self.page_label = QLabel()
         self.page_spin = QSpinBox(); self.page_spin.setPrefix("PDF p. "); self.page_spin.setKeyboardTracking(False)
         self.page_spin.valueChanged.connect(self.goto_pdf_page)
+        self.fit_box = QComboBox()
+        for label, mode in (("Page entière", "page"), ("Largeur", "width")):
+            self.fit_box.addItem(label, mode)
+        self.fit_box.currentIndexChanged.connect(lambda: (setattr(self, "fit_mode", self.fit_box.currentData()), self.set_zoom(1.0)))
         self.b_zoom_out = QToolButton(text="−"); self.b_zoom_in = QToolButton(text="+")
         self.b_zoom_out.clicked.connect(lambda: self.set_zoom(self.zoom / 1.2))
         self.b_zoom_in.clicked.connect(lambda: self.set_zoom(self.zoom * 1.2))
+        self.b_zoom_in.setToolTip("Agrandir (au-delà de l'ajustement)"); self.b_zoom_out.setToolTip("Réduire")
         self.b_open = QPushButton("Ouvrir le PDF à cette page ↗"); self.b_open.clicked.connect(self.open_current_pdf)
-        for wdg in (self.b_prev, self.page_label, self.b_next, self.page_spin, self.b_zoom_out, self.b_zoom_in):
+        for wdg in (self.b_prev, self.page_label, self.b_next, self.page_spin, self.fit_box, self.b_zoom_out, self.b_zoom_in):
             nav.addWidget(wdg)
         nav.addStretch(); nav.addWidget(self.b_open)
         pl.addLayout(nav)
         self.page_img = QLabel(alignment=Qt.AlignHCenter | Qt.AlignTop)
-        self.page_scroll = QScrollArea(); self.page_scroll.setWidget(self.page_img); self.page_scroll.setWidgetResizable(True)
+        self.page_scroll = FitScroll(self); self.page_scroll.setWidget(self.page_img); self.page_scroll.setWidgetResizable(True)
         self.page_scroll.setStyleSheet("QScrollArea { background: #e9e7e1; }")
         pl.addWidget(self.page_scroll)
         self.ttabs.addTab(pdfw, "Page du PDF")
@@ -557,7 +639,6 @@ class App(QMainWindow):
             self.tree.setCurrentItem(self._items[self.topic["id"]])
 
     def open_topic(self, tid, record=True):
-        self.tabs.setCurrentIndex(1)
         t = Q.api_topic({}, tid)
         if not t:
             return
@@ -648,9 +729,13 @@ class App(QMainWindow):
                                 f"{' ' + p['pdf_half'] if p.get('pdf_half') else ''}  ({i + 1}/{len(pages)})")
         self.b_prev.setEnabled(i > 0); self.b_next.setEnabled(i < len(pages) - 1)
 
+    def fit_area(self):
+        vp = self.page_scroll.viewport().size()
+        return (vp.width() - 16, vp.height() - 4)        # leave room for a vertical scroll bar
+
     def render(self, pdf_page, half, hl=None):
         self.cur_page = (self.topic["code"], pdf_page, half, hl)
-        self.page_img.setPixmap(render_page(self.topic["code"], pdf_page, half, hl, self.zoom))
+        self.page_img.setPixmap(render_page(self.topic["code"], pdf_page, half, hl, self.zoom, self.fit_area(), self.fit_mode))
         self.page_spin.blockSignals(True); self.page_spin.setValue(pdf_page); self.page_spin.blockSignals(False)
 
     def goto_pdf_page(self, n, half=None):
@@ -667,10 +752,13 @@ class App(QMainWindow):
         self.b_prev.setEnabled(n > 1 or half == "R"); self.b_next.setEnabled(n < last or half == "L")
 
     def set_zoom(self, z):
-        self.zoom = max(0.4, min(z, 4.0))
-        if getattr(self, "cur_page", None):
+        self.zoom = max(0.25, min(z, 5.0))
+        self.rerender()
+
+    def rerender(self):
+        if getattr(self, "cur_page", None) and self.ttabs.currentIndex() == 1:
             code, pg, half, hl = self.cur_page
-            self.page_img.setPixmap(render_page(code, pg, half, hl, self.zoom))
+            self.page_img.setPixmap(render_page(code, pg, half, hl, self.zoom, self.fit_area(), self.fit_mode))
 
     def open_current_pdf(self):
         if self.topic:
@@ -768,7 +856,7 @@ class App(QMainWindow):
         text = self.p_text.toPlainText().strip()
         if not text:
             return
-        self.tabs.setCurrentIndex(3)
+        self.show_dock(self.d_phrase)
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             import analyze as A
@@ -940,7 +1028,7 @@ def main():
     if a.topic:
         w.open_topic(a.topic)
     if a.phrase:
-        w.tabs.setCurrentIndex(3); w.p_text.setPlainText(a.phrase); w.analyze_sentence()
+        w.p_text.setPlainText(a.phrase); w.analyze_sentence()
     if a.screenshot:
         def shot():
             w.grab().save(a.screenshot); app.quit()
